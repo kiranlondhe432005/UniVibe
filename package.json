@@ -1,0 +1,14 @@
+{
+  "name": "univibe",
+  "version": "1.0.0",
+  "description": "UniVibe - The Collegiate Digital Hub & Nexus (MERN)",
+  "scripts": {
+    "dev": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "client": "npm --prefix client run dev",
+    "server": "node server/server.js",
+    "seed": "node server/seed.js"
+  },
+  "author": "UniVibe Team",
+  "license": "ISC"
+}

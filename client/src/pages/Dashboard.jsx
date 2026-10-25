@@ -2,97 +2,201 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import Topbar from '../components/Topbar';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, API } from '../context/AuthContext';
 import axios from 'axios';
-import { API } from '../context/AuthContext';
+
+const fallbackNotes = [
+  {
+    _id: 'n1',
+    title: 'Data Structures & Algorithms Vault: Graph Algorithms & Dynamic Programming',
+    course: 'CS204',
+    university: 'Stanford University',
+    professor: 'Prof. Leiserson',
+    downloads: 4210,
+    rating: 4.9,
+    verified: true,
+  },
+  {
+    _id: 'n2',
+    title: 'Database Management Systems: B+ Trees, Indexing & Normalization Cheatsheet',
+    course: 'CS301',
+    university: 'Stanford University',
+    professor: 'Dr. Widom',
+    downloads: 2940,
+    rating: 4.8,
+    verified: true,
+  },
+  {
+    _id: 'n3',
+    title: 'Operating Systems: Concurrency, Semaphores & Virtual Memory Illustrated',
+    course: 'CS210',
+    university: 'UC Berkeley',
+    professor: 'Prof. Patterson',
+    downloads: 3820,
+    rating: 4.95,
+    verified: true,
+  },
+  {
+    _id: 'n4',
+    title: 'Machine Learning Fundamentals: Neural Networks, Backprop & Loss Functions',
+    course: 'AI102',
+    university: 'Stanford University',
+    professor: 'Prof. Ng',
+    downloads: 5100,
+    rating: 4.92,
+    verified: true,
+  },
+];
+
+const fallbackEvents = [
+  {
+    _id: 'e1',
+    title: 'HackMIT 2025: Flagship 36-Hour Hackathon',
+    date: new Date('2025-11-15'),
+    category: 'hackathon',
+    rsvps: ['u1', 'u2', 'u3', 'u4'],
+  },
+  {
+    _id: 'e2',
+    title: 'System Design & Scaling to 10M Users Workshop',
+    date: new Date('2025-10-28'),
+    category: 'workshop',
+    rsvps: ['u1', 'u2'],
+  },
+  {
+    _id: 'e3',
+    title: 'NullByte CTF: Collegiate Cyberdefense Championship',
+    date: new Date('2025-11-20'),
+    category: 'hackathon',
+    rsvps: ['u1', 'u3', 'u5'],
+  },
+];
+
+const fallbackDiscussions = [
+  {
+    _id: 'd1',
+    title: 'CS 2810: Midterm DP Trees revision tips & cheat sheets',
+    body: 'Compiled recursive memoization patterns and DAG visualization notes for the Friday exam.',
+    course: 'CS204',
+    author: { name: 'Priya Singh' },
+    createdAt: new Date(),
+    upvotes: ['1', '2', '3', '4', '5'],
+  },
+  {
+    _id: 'd2',
+    title: 'HackMIT 2025: Looking for 1 frontend dev with Three.js / React skills',
+    body: 'We already have backend + ML infrastructure ready on GCP. Aiming for the Web3 track!',
+    course: 'TEAM',
+    author: { name: 'Kevin Lin' },
+    createdAt: new Date(),
+    upvotes: ['1', '2', '3', '4'],
+  },
+  {
+    _id: 'd3',
+    title: 'Best study cafes around North Campus with reliable Wi-Fi & quiet corners',
+    body: 'Need spot recommendations that are open past 11 PM with solid espresso and plenty of wall outlets.',
+    course: 'CAMPUS',
+    author: { name: 'Sofia Torres' },
+    createdAt: new Date(),
+    upvotes: ['1', '2', '3'],
+  },
+];
 
 export default function Dashboard() {
   const { user } = useAuth();
-  const [notes, setNotes] = useState([]);
-  const [events, setEvents] = useState([]);
-  const [discussions, setDiscussions] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [notes, setNotes] = useState(fallbackNotes);
+  const [events, setEvents] = useState(fallbackEvents);
+  const [discussions, setDiscussions] = useState(fallbackDiscussions);
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     Promise.all([
-      axios.get(`${API}/notes?limit=4`),
-      axios.get(`${API}/events`),
-      axios.get(`${API}/discussions`),
-    ]).then(([n, e, d]) => {
-      setNotes(n.data.notes || []);
-      setEvents(e.data.slice(0, 3));
-      setDiscussions(d.data.slice(0, 3));
-    }).catch(console.error).finally(() => setLoading(false));
+      axios.get(`${API}/notes?limit=4`).catch(() => ({ data: { notes: fallbackNotes } })),
+      axios.get(`${API}/events`).catch(() => ({ data: fallbackEvents })),
+      axios.get(`${API}/discussions`).catch(() => ({ data: fallbackDiscussions })),
+    ])
+      .then(([n, e, d]) => {
+        if (n?.data?.notes?.length) setNotes(n.data.notes);
+        if (e?.data?.length) setEvents(e.data.slice(0, 3));
+        if (d?.data?.length) setDiscussions(d.data.slice(0, 3));
+      })
+      .catch(console.error);
   }, []);
 
-  const days = ['M','T','W','T','F','S','S'];
-  const streak = user?.streak || 14;
+  const days = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+  const streak = user?.streak || 18;
 
   return (
     <div className="sidebar-layout">
       <Sidebar />
       <div className="main-content">
         <Topbar />
-        <main style={{ paddingTop:'4.5rem', padding:'5rem 2rem 2rem', minHeight:'100vh', background:'#F3F4F6' }}>
+        <main style={{ paddingTop: '5rem', paddingLeft: '2rem', paddingRight: '2rem', paddingBottom: '3rem', minHeight: '100vh', backgroundColor: '#F3F4F6' }}>
           {loading ? (
-            <div style={{ display:'flex', justifyContent:'center', alignItems:'center', height:300 }}>
-              <div className="spinner" style={{ width:36, height:36, borderWidth:4 }} />
+            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: 300 }}>
+              <div className="spinner" style={{ width: 36, height: 36, borderWidth: 4 }} />
             </div>
           ) : (
-            <div style={{ display:'flex', flexDirection:'column', gap:'1.5rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', maxWidth: 1280, margin: '0 auto' }}>
+              
               {/* Hero section */}
-              <div style={{ display:'grid', gridTemplateColumns:'2fr 1fr', gap:'1.25rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '1.25rem' }}>
+                
                 {/* Left: Greeting + Progress */}
-                <div className="card hover-lift anim-fade-in-up" style={{ padding:'1.75rem' }}>
-                  <div style={{ display:'flex', flexWrap:'wrap', justifyContent:'space-between', alignItems:'center', gap:'0.75rem', marginBottom:'1rem' }}>
-                    <div style={{ display:'flex', alignItems:'center', gap:'0.5rem', background:'#F3F4F6', padding:'0.375rem 0.875rem', borderRadius:9999, fontSize:'0.75rem', color:'#6B7280' }}>
-                      <span style={{ width:7, height:7, borderRadius:'50%', background:'#16A34A', animation:'beaconPulse 2s infinite' }} />
-                      Semester 5 • {user?.department || 'Computer Science'} • {user?.university || 'Campus'} Vault Connected
+                <div className="card hover-lift anim-fade-in-up" style={{ padding: '1.75rem', backgroundColor: '#FFFFFF' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', backgroundColor: '#F3F4F6', padding: '0.375rem 0.875rem', borderRadius: 9999, fontSize: '0.75rem', color: '#6B7280' }}>
+                      <span style={{ width: 7, height: 7, borderRadius: '50%', backgroundColor: '#16A34A', animation: 'beaconPulse 2s infinite' }} />
+                      Semester 5 • {user?.department || 'Computer Science'} • {user?.university || 'Stanford University'} Vault Connected
                     </div>
                     <span className="badge badge-amber">
-                      <span className="material-symbols-outlined" style={{ fontSize:'0.8125rem' }}>alarm</span>
+                      <span className="material-symbols-outlined" style={{ fontSize: '0.8125rem' }}>alarm</span>
                       Midterms in 12 Days
                     </span>
                   </div>
-                  <h1 style={{ fontSize:'1.75rem', fontWeight:800, color:'#111827', letterSpacing:'-0.02em', marginBottom:'0.5rem' }}>
-                    Hey {user?.name?.split(' ')[0] || 'there'}, ready to ace this semester? 👋
+                  <h1 style={{ fontSize: '1.75rem', fontWeight: 800, color: '#111827', letterSpacing: '-0.02em', marginBottom: '0.5rem' }}>
+                    Hey {user?.name?.split(' ')[0] || 'Aarav'}, ready to ace this semester? 👋
                   </h1>
-                  <p style={{ fontSize:'0.875rem', color:'#6B7280', marginBottom:'1.25rem' }}>Keeping pace with CS2810 & Database Systems. 4 assignments completed ahead of schedule this week.</p>
+                  <p style={{ fontSize: '0.875rem', color: '#6B7280', marginBottom: '1.25rem' }}>
+                    Keeping pace with CS2810 & Database Systems. 4 assignments completed ahead of schedule this week.
+                  </p>
+
                   {/* Progress bar */}
-                  <div style={{ background:'#F9FAFB', border:'1px solid #E5E7EB', borderRadius:'0.75rem', padding:'1rem', marginBottom:'1.25rem' }}>
-                    <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'0.625rem' }}>
-                      <div style={{ display:'flex', alignItems:'center', gap:'0.5rem' }}>
-                        <span className="material-symbols-outlined" style={{ color:'#16A34A', fontSize:'1.125rem' }}>calendar_view_week</span>
-                        <span style={{ fontSize:'0.8125rem', fontWeight:600, color:'#111827' }}>Week 8 of 16</span>
-                        <span style={{ color:'#6B7280', fontSize:'0.8125rem' }}>(50% Completed)</span>
+                  <div style={{ backgroundColor: '#F9FAFB', border: '1px solid #E5E7EB', borderRadius: '0.75rem', padding: '1rem', marginBottom: '1.25rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.625rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <span className="material-symbols-outlined" style={{ color: '#16A34A', fontSize: '1.125rem' }}>calendar_view_week</span>
+                        <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#111827' }}>Week 8 of 16</span>
+                        <span style={{ color: '#6B7280', fontSize: '0.8125rem' }}>(50% Completed)</span>
                       </div>
-                      <button style={{ fontSize:'0.75rem', fontWeight:600, color:'#111827', background:'none', border:'none', cursor:'pointer', display:'flex', alignItems:'center', gap:3 }}>
-                        View Syllabus <span className="material-symbols-outlined" style={{ fontSize:'0.875rem' }}>arrow_forward</span>
-                      </button>
+                      <Link to="/notes" style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827', display: 'flex', alignItems: 'center', gap: 3 }}>
+                        View Syllabus <span className="material-symbols-outlined" style={{ fontSize: '0.875rem' }}>arrow_forward</span>
+                      </Link>
                     </div>
                     <div className="progress-bar-track">
-                      <div className="progress-bar-fill bar-shimmer" style={{ width:'50%' }} />
+                      <div className="progress-bar-fill bar-shimmer" style={{ width: '50%' }} />
                     </div>
-                    <div style={{ display:'flex', justifyContent:'space-between', marginTop:'0.5rem', fontSize:'0.6875rem', color:'#6B7280' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '0.5rem', fontSize: '0.6875rem', color: '#6B7280' }}>
                       <span>Aug 28 • Fall Kickoff</span>
-                      <span style={{ fontWeight:600, color:'#16A34A' }}>● Midterm Checkpoint</span>
+                      <span style={{ fontWeight: 600, color: '#16A34A' }}>● Midterm Checkpoint</span>
                       <span>Dec 18 • Finals Week</span>
                     </div>
                   </div>
+
                   {/* Stats */}
-                  <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:'0.75rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '0.75rem' }}>
                     {[
-                      { icon:'grade', tint:'#FEF3C7', color:'#B45309', val:user?.gpa || '3.88', lbl:'Cumulative GPA' },
-                      { icon:'verified', tint:'#DCFCE7', color:'#15803D', val: user?.notesUploaded || '14', lbl:'Notes Verified' },
-                      { icon:'event_available', tint:'#EDE9FE', color:'#8B5CF6', val: user?.eventsRsvp?.length || '3', lbl:'Hackathon RSVPs' },
-                    ].map(s => (
-                      <div key={s.lbl} style={{ background:'#F9FAFB', border:'1px solid #E5E7EB', borderRadius:'0.75rem', padding:'0.875rem', display:'flex', alignItems:'center', gap:'0.625rem', transition:'all 0.2s', cursor:'pointer' }}>
-                        <div style={{ width:40, height:40, borderRadius:'0.625rem', background:s.tint, color:s.color, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 }}>
+                      { icon: 'grade', tint: '#FEF3C7', color: '#B45309', val: user?.gpa || '3.88', lbl: 'Cumulative GPA' },
+                      { icon: 'verified', tint: '#DCFCE7', color: '#15803D', val: '14', lbl: 'Notes Verified' },
+                      { icon: 'event_available', tint: '#EDE9FE', color: '#8B5CF6', val: '3', lbl: 'Upcoming RSVPs' },
+                    ].map((s) => (
+                      <div key={s.lbl} style={{ backgroundColor: '#F9FAFB', border: '1px solid #E5E7EB', borderRadius: '0.75rem', padding: '0.875rem', display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+                        <div style={{ width: 40, height: 40, borderRadius: '0.625rem', backgroundColor: s.tint, color: s.color, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                           <span className="material-symbols-outlined">{s.icon}</span>
                         </div>
                         <div>
-                          <div style={{ fontSize:'1.25rem', fontWeight:800, color:'#111827', lineHeight:1.2 }}>{s.val}</div>
-                          <div style={{ fontSize:'0.6875rem', color:'#6B7280' }}>{s.lbl}</div>
+                          <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#111827', lineHeight: 1.2 }}>{s.val}</div>
+                          <div style={{ fontSize: '0.6875rem', color: '#6B7280' }}>{s.lbl}</div>
                         </div>
                       </div>
                     ))}
@@ -100,93 +204,99 @@ export default function Dashboard() {
                 </div>
 
                 {/* Right: CodeArena XP */}
-                <div className="card hover-lift anim-fade-in-up delay-1" style={{ padding:'1.75rem', display:'flex', flexDirection:'column' }}>
-                  <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'1rem' }}>
-                    <div style={{ display:'flex', alignItems:'center', gap:'0.5rem' }}>
-                      <span className="material-symbols-outlined" style={{ fontSize:'1.125rem' }}>terminal</span>
-                      <span style={{ fontSize:'0.75rem', fontWeight:700, textTransform:'uppercase', letterSpacing:'0.08em', color:'#6B7280' }}>CodeArena XP</span>
+                <div className="card hover-lift anim-fade-in-up delay-1" style={{ padding: '1.75rem', display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <span className="material-symbols-outlined" style={{ fontSize: '1.125rem' }}>terminal</span>
+                      <span style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#6B7280' }}>CodeArena XP</span>
                     </div>
                     <span className="badge badge-green">
-                      <span style={{ width:5, height:5, borderRadius:'50%', background:'#15803D', animation:'beaconPulse 2s infinite', display:'inline-block' }} /> Live
+                      <span style={{ width: 5, height: 5, borderRadius: '50%', backgroundColor: '#15803D', animation: 'beaconPulse 2s infinite', display: 'inline-block' }} /> Live
                     </span>
                   </div>
+
                   {/* Streak */}
-                  <div style={{ background:'#F9FAFB', border:'1px solid #E5E7EB', borderRadius:'0.75rem', padding:'0.875rem', marginBottom:'1rem' }}>
-                    <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'0.75rem' }}>
-                      <div style={{ display:'flex', alignItems:'center', gap:'0.375rem', fontWeight:700, color:'#111827' }}>
-                        <span style={{ fontSize:'1.125rem' }}>🔥</span> {streak}-Day Streak
+                  <div style={{ backgroundColor: '#F9FAFB', border: '1px solid #E5E7EB', borderRadius: '0.75rem', padding: '0.875rem', marginBottom: '1rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', fontWeight: 700, color: '#111827' }}>
+                        <span style={{ fontSize: '1.125rem' }}>🔥</span> {streak}-Day Streak
                       </div>
                       <span className="badge badge-amber streak-halo">+50 XP Today</span>
                     </div>
-                    <div style={{ display:'grid', gridTemplateColumns:'repeat(7,1fr)', gap:'4px', textAlign:'center' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 4, textAlign: 'center' }}>
                       {days.map((d, i) => {
                         const done = i < 6;
                         return (
-                          <div key={i} style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:3 }}>
-                            <span style={{ fontSize:'0.625rem', color:'#6B7280', fontWeight:500 }}>{d}</span>
-                            <div style={{ width:28, height:28, borderRadius:'0.375rem', background: done ? '#EA580C' : '#FEF3C7', color: done ? '#fff' : '#B45309', display:'flex', alignItems:'center', justifyContent:'center', fontSize:'0.625rem', border: done ? 'none' : '1px solid #F59E0B' }}>
-                              <span className="material-symbols-outlined" style={{ fontSize:'0.875rem' }}>{done ? 'check' : 'bolt'}</span>
+                          <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
+                            <span style={{ fontSize: '0.625rem', color: '#6B7280', fontWeight: 500 }}>{d}</span>
+                            <div style={{ width: 28, height: 28, borderRadius: '0.375rem', backgroundColor: done ? '#EA580C' : '#FEF3C7', color: done ? '#FFFFFF' : '#B45309', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.625rem', border: done ? 'none' : '1px solid #F59E0B' }}>
+                              <span className="material-symbols-outlined" style={{ fontSize: '0.875rem' }}>{done ? 'check' : 'bolt'}</span>
                             </div>
                           </div>
                         );
                       })}
                     </div>
                   </div>
+
                   {/* XP bar */}
-                  <div style={{ marginBottom:'1rem' }}>
-                    <div style={{ display:'flex', justifyContent:'space-between', alignItems:'baseline', marginBottom:'0.375rem' }}>
-                      <div style={{ display:'flex', alignItems:'baseline', gap:'0.25rem' }}>
-                        <span style={{ fontSize:'1.5rem', fontWeight:800, color:'#111827' }}>{user?.xp?.toLocaleString() || '2,840'}</span>
-                        <span style={{ fontSize:'0.75rem', color:'#6B7280', fontWeight:600 }}>XP</span>
+                  <div style={{ marginBottom: '1rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.375rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.25rem' }}>
+                        <span style={{ fontSize: '1.5rem', fontWeight: 800, color: '#111827' }}>{user?.xp?.toLocaleString() || '3,840'}</span>
+                        <span style={{ fontSize: '0.75rem', color: '#6B7280', fontWeight: 600 }}>XP</span>
                       </div>
-                      <span style={{ fontSize:'0.75rem', fontWeight:600, color:'#111827' }}>Rank #12</span>
+                      <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827' }}>Rank #14 Stanford</span>
                     </div>
                     <div className="progress-bar-track">
-                      <div className="progress-bar-fill bar-shimmer" style={{ width:'78%', background:'#16A34A' }} />
+                      <div className="progress-bar-fill bar-shimmer" style={{ width: '78%', backgroundColor: '#16A34A' }} />
                     </div>
-                    <div style={{ display:'flex', justifyContent:'space-between', fontSize:'0.6875rem', color:'#6B7280', marginTop:'0.25rem' }}>
-                      <span>Platinum Tier</span>
-                      <span style={{ fontWeight:500, color:'#111827' }}>160 XP to Diamond</span>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.6875rem', color: '#6B7280', marginTop: '0.25rem' }}>
+                      <span>Tier 4 Elite Solver</span>
+                      <span style={{ fontWeight: 500, color: '#111827' }}>160 XP to Master</span>
                     </div>
                   </div>
-                  <Link to="/codearena" className="btn btn-primary btn-press" style={{ width:'100%', padding:'0.625rem', borderRadius:'0.75rem', marginTop:'auto' }}>
-                    <span className="material-symbols-outlined" style={{ fontSize:'1rem' }}>swords</span>
+
+                  <Link to="/codearena" className="btn btn-primary btn-press" style={{ width: '100%', padding: '0.625rem', borderRadius: '0.75rem', marginTop: 'auto' }}>
+                    <span className="material-symbols-outlined" style={{ fontSize: '1rem' }}>swords</span>
                     Enter Daily Duel (24m left)
                   </Link>
                 </div>
               </div>
 
               {/* 2-col grid */}
-              <div style={{ display:'grid', gridTemplateColumns:'1.6fr 1fr', gap:'1.25rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: '1.25rem' }}>
+                
                 {/* Discussions */}
                 <div className="anim-fade-in-up delay-2">
-                  <div className="section-header" style={{ marginBottom:'0.875rem' }}>
-                    <div style={{ display:'flex', alignItems:'center', gap:'0.625rem' }}>
-                      <div style={{ width:32, height:32, borderRadius:'0.5rem', background:'#F3F4F6', display:'flex', alignItems:'center', justifyContent:'center' }}>
-                        <span className="material-symbols-outlined" style={{ fontSize:'1.125rem' }}>forum</span>
+                  <div className="section-header" style={{ marginBottom: '0.875rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+                      <div style={{ width: 32, height: 32, borderRadius: '0.5rem', backgroundColor: '#F3F4F6', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <span className="material-symbols-outlined" style={{ fontSize: '1.125rem' }}>forum</span>
                       </div>
                       <span className="section-title">Trending Discussions</span>
                     </div>
-                    <Link to="/discussions" style={{ fontSize:'0.75rem', fontWeight:700, color:'#111827', display:'flex', alignItems:'center', gap:2 }}>Explore All <span className="material-symbols-outlined" style={{ fontSize:'0.875rem' }}>chevron_right</span></Link>
+                    <Link to="/discussions" style={{ fontSize: '0.75rem', fontWeight: 700, color: '#111827', display: 'flex', alignItems: 'center', gap: 2 }}>
+                      Explore All <span className="material-symbols-outlined" style={{ fontSize: '0.875rem' }}>chevron_right</span>
+                    </Link>
                   </div>
-                  <div style={{ display:'flex', flexDirection:'column', gap:'0.625rem' }}>
-                    {discussions.map(d => (
-                      <div key={d._id} className="card card-sm hover-lift" style={{ padding:'1rem' }}>
-                        <div style={{ display:'flex', alignItems:'flex-start', gap:'0.75rem' }}>
-                          <div style={{ width:38, height:38, borderRadius:'50%', background:'#F3F4F6', display:'flex', alignItems:'center', justifyContent:'center', fontWeight:700, fontSize:'0.75rem', flexShrink:0, color:'#111827', border:'1px solid #E5E7EB' }}>
-                            {d.author?.name?.split(' ').map(n=>n[0]).join('').slice(0,2).toUpperCase()}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
+                    {discussions.map((d) => (
+                      <div key={d._id} className="card card-sm hover-lift" style={{ padding: '1rem', backgroundColor: '#FFFFFF' }}>
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem' }}>
+                          <div style={{ width: 38, height: 38, borderRadius: '50%', backgroundColor: '#F3F4F6', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.75rem', flexShrink: 0, color: '#111827', border: '1px solid #E5E7EB' }}>
+                            {d.author?.name?.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()}
                           </div>
-                          <div style={{ flex:1, minWidth:0 }}>
-                            <div style={{ display:'flex', gap:'0.375rem', marginBottom:'0.25rem', flexWrap:'wrap' }}>
-                              {d.course && <span className="badge badge-gray" style={{ textTransform:'uppercase', letterSpacing:'0.06em' }}>{d.course}</span>}
-                              <span style={{ fontSize:'0.6875rem', color:'#6B7280' }}>{d.author?.name} • {new Date(d.createdAt).toLocaleDateString()}</span>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ display: 'flex', gap: '0.375rem', marginBottom: '0.25rem', flexWrap: 'wrap' }}>
+                              {d.course && <span className="badge badge-gray" style={{ textTransform: 'uppercase', letterSpacing: '0.06em' }}>{d.course}</span>}
+                              <span style={{ fontSize: '0.6875rem', color: '#6B7280' }}>{d.author?.name}</span>
                             </div>
-                            <p style={{ fontSize:'0.875rem', fontWeight:600, color:'#111827', marginBottom:'0.125rem', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{d.title}</p>
-                            <p style={{ fontSize:'0.75rem', color:'#6B7280', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{d.body}</p>
+                            <p style={{ fontSize: '0.875rem', fontWeight: 600, color: '#111827', marginBottom: '0.125rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.title}</p>
+                            <p style={{ fontSize: '0.75rem', color: '#6B7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.body}</p>
                           </div>
-                          <div style={{ display:'flex', alignItems:'center', gap:'0.375rem', fontSize:'0.75rem', color:'#6B7280', flexShrink:0 }}>
-                            <span className="material-symbols-outlined" style={{ fontSize:'1rem' }}>keyboard_arrow_up</span>
-                            <span style={{ fontWeight:600, color:'#111827' }}>{d.upvotes?.length || 0}</span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.75rem', color: '#6B7280', flexShrink: 0 }}>
+                            <span className="material-symbols-outlined" style={{ fontSize: '1rem' }}>keyboard_arrow_up</span>
+                            <span style={{ fontWeight: 600, color: '#111827' }}>{d.upvotes?.length || 0}</span>
                           </div>
                         </div>
                       </div>
@@ -196,26 +306,28 @@ export default function Dashboard() {
 
                 {/* Upcoming events */}
                 <div className="anim-fade-in-up delay-3">
-                  <div className="section-header" style={{ marginBottom:'0.875rem' }}>
-                    <div style={{ display:'flex', alignItems:'center', gap:'0.625rem' }}>
-                      <div style={{ width:32, height:32, borderRadius:'0.5rem', background:'#FEF3C7', display:'flex', alignItems:'center', justifyContent:'center' }}>
-                        <span className="material-symbols-outlined" style={{ fontSize:'1.125rem', color:'#B45309' }}>calendar_month</span>
+                  <div className="section-header" style={{ marginBottom: '0.875rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+                      <div style={{ width: 32, height: 32, borderRadius: '0.5rem', backgroundColor: '#FEF3C7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <span className="material-symbols-outlined" style={{ fontSize: '1.125rem', color: '#B45309' }}>calendar_month</span>
                       </div>
                       <span className="section-title">Upcoming Events</span>
                     </div>
-                    <Link to="/events" style={{ fontSize:'0.75rem', fontWeight:700, color:'#111827' }}>View All</Link>
+                    <Link to="/events" style={{ fontSize: '0.75rem', fontWeight: 700, color: '#111827' }}>View All</Link>
                   </div>
-                  <div style={{ display:'flex', flexDirection:'column', gap:'0.625rem' }}>
-                    {events.map(ev => (
-                      <div key={ev._id} className="card card-sm hover-lift" style={{ padding:'0.875rem', display:'flex', alignItems:'center', gap:'0.875rem' }}>
-                        <div style={{ width:44, height:44, borderRadius:'0.75rem', background:'#FEF3C7', color:'#B45309', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
+                    {events.map((ev) => (
+                      <div key={ev._id} className="card card-sm hover-lift" style={{ padding: '0.875rem', display: 'flex', alignItems: 'center', gap: '0.875rem', backgroundColor: '#FFFFFF' }}>
+                        <div style={{ width: 44, height: 44, borderRadius: '0.75rem', backgroundColor: '#FEF3C7', color: '#B45309', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                           <span className="material-symbols-outlined">event</span>
                         </div>
-                        <div style={{ flex:1, minWidth:0 }}>
-                          <p style={{ fontWeight:700, fontSize:'0.8125rem', color:'#111827', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{ev.title}</p>
-                          <p style={{ fontSize:'0.6875rem', color:'#6B7280' }}>{new Date(ev.date).toLocaleDateString()} • {ev.rsvps?.length || 0} RSVPs</p>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <p style={{ fontWeight: 700, fontSize: '0.8125rem', color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ev.title}</p>
+                          <p style={{ fontSize: '0.6875rem', color: '#6B7280' }}>{new Date(ev.date).toLocaleDateString()} • {ev.rsvps?.length || 0} RSVPs</p>
                         </div>
-                        <span className={`badge ${ev.category === 'hackathon' ? 'badge-orange' : ev.category === 'workshop' ? 'badge-blue' : 'badge-gray'}`} style={{ textTransform:'capitalize', flexShrink:0 }}>{ev.category}</span>
+                        <span className={`badge ${ev.category === 'hackathon' ? 'badge-orange' : ev.category === 'workshop' ? 'badge-blue' : 'badge-gray'}`} style={{ textTransform: 'capitalize', flexShrink: 0 }}>
+                          {ev.category}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -224,42 +336,49 @@ export default function Dashboard() {
 
               {/* Notes grid */}
               <div className="anim-fade-in-up delay-4">
-                <div className="section-header" style={{ marginBottom:'0.875rem' }}>
-                  <div style={{ display:'flex', alignItems:'center', gap:'0.625rem' }}>
-                    <div style={{ width:32, height:32, borderRadius:'0.5rem', background:'#DCFCE7', display:'flex', alignItems:'center', justifyContent:'center' }}>
-                      <span className="material-symbols-outlined" style={{ fontSize:'1.125rem', color:'#15803D' }}>menu_book</span>
+                <div className="section-header" style={{ marginBottom: '0.875rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+                    <div style={{ width: 32, height: 32, borderRadius: '0.5rem', backgroundColor: '#DCFCE7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <span className="material-symbols-outlined" style={{ fontSize: '1.125rem', color: '#15803D' }}>menu_book</span>
                     </div>
                     <div>
                       <div className="section-title">Recent Verified Notes</div>
-                      <div style={{ fontSize:'0.6875rem', color:'#6B7280' }}>Reviewed by Department TAs & Faculty</div>
+                      <div style={{ fontSize: '0.6875rem', color: '#6B7280' }}>Reviewed by Department TAs & Faculty</div>
                     </div>
                   </div>
-                  <Link to="/notes" style={{ fontSize:'0.75rem', fontWeight:700, color:'#111827' }}>Browse All</Link>
+                  <Link to="/notes" style={{ fontSize: '0.75rem', fontWeight: 700, color: '#111827' }}>Browse All</Link>
                 </div>
-                <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(280px,1fr))', gap:'0.875rem' }}>
-                  {notes.map(note => (
-                    <div key={note._id} className="card card-sm hover-lift" style={{ padding:'1rem', display:'flex', flexDirection:'column', justifyContent:'space-between' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))', gap: '0.875rem' }}>
+                  {notes.map((note) => (
+                    <div key={note._id} className="card card-sm hover-lift" style={{ padding: '1rem', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', backgroundColor: '#FFFFFF' }}>
                       <div>
-                        <div style={{ display:'flex', justifyContent:'space-between', marginBottom:'0.5rem' }}>
-                          <span className="badge badge-gray" style={{ textTransform:'uppercase', letterSpacing:'0.06em', fontSize:'0.625rem' }}>{note.course}</span>
-                          {note.verified && <span className="badge badge-green" style={{ fontSize:'0.625rem' }}><span className="material-symbols-outlined" style={{ fontSize:'0.75rem' }}>verified</span> Verified</span>}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                          <span className="badge badge-gray" style={{ textTransform: 'uppercase', letterSpacing: '0.06em', fontSize: '0.625rem' }}>{note.course}</span>
+                          {note.verified && (
+                            <span className="badge badge-green" style={{ fontSize: '0.625rem' }}>
+                              <span className="material-symbols-outlined" style={{ fontSize: '0.75rem' }}>verified</span> Verified
+                            </span>
+                          )}
                         </div>
-                        <h3 style={{ fontWeight:700, fontSize:'0.875rem', color:'#111827', marginBottom:'0.25rem', lineHeight:1.4, display:'-webkit-box', WebkitLineClamp:2, WebkitBoxOrient:'vertical', overflow:'hidden' }}>{note.title}</h3>
-                        <p style={{ fontSize:'0.75rem', color:'#6B7280', marginBottom:'0.875rem' }}>{note.university} • {note.professor}</p>
+                        <h3 style={{ fontWeight: 700, fontSize: '0.875rem', color: '#111827', marginBottom: '0.25rem', lineHeight: 1.4, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                          {note.title}
+                        </h3>
+                        <p style={{ fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.875rem' }}>{note.university} • {note.professor}</p>
                       </div>
-                      <div style={{ borderTop:'1px solid #F3F4F6', paddingTop:'0.75rem', display:'flex', justifyContent:'space-between', alignItems:'center' }}>
-                        <div style={{ display:'flex', gap:'0.625rem', color:'#6B7280', fontSize:'0.6875rem' }}>
-                          <span style={{ display:'flex', gap:2, alignItems:'center' }}><span className="material-symbols-outlined" style={{ fontSize:'0.875rem' }}>download</span> {note.downloads?.toLocaleString()}</span>
-                          <span style={{ display:'flex', gap:2, alignItems:'center', color:'#F59E0B', fontWeight:600 }}><span className="material-symbols-outlined" style={{ fontSize:'0.875rem' }}>star</span> {note.rating}</span>
+                      <div style={{ borderTop: '1px solid #F3F4F6', paddingTop: '0.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', gap: '0.625rem', color: '#6B7280', fontSize: '0.6875rem' }}>
+                          <span style={{ display: 'flex', gap: 2, alignItems: 'center' }}><span className="material-symbols-outlined" style={{ fontSize: '0.875rem' }}>download</span> {note.downloads?.toLocaleString()}</span>
+                          <span style={{ display: 'flex', gap: 2, alignItems: 'center', color: '#F59E0B', fontWeight: 600 }}><span className="material-symbols-outlined" style={{ fontSize: '0.875rem' }}>star</span> {note.rating}</span>
                         </div>
-                        <button className="btn btn-primary btn-press" style={{ height:30, fontSize:'0.75rem', padding:'0 0.75rem', borderRadius:'0.5rem' }}>
-                          <span className="material-symbols-outlined" style={{ fontSize:'0.875rem' }}>download</span> Get PDF
-                        </button>
+                        <Link to="/notes" className="btn btn-primary btn-press" style={{ height: 30, fontSize: '0.75rem', padding: '0 0.75rem', borderRadius: '0.5rem' }}>
+                          <span className="material-symbols-outlined" style={{ fontSize: '0.875rem' }}>download</span> View
+                        </Link>
                       </div>
                     </div>
                   ))}
                 </div>
               </div>
+
             </div>
           )}
         </main>

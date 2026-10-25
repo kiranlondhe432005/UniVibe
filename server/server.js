@@ -6,7 +6,7 @@ const { createServer } = require('http');
 const { Server } = require('socket.io');
 const path = require('path');
 
-dotenv.config();
+dotenv.config({ path: path.join(__dirname, '.env') });
 
 const app = express();
 const httpServer = createServer(app);
@@ -47,7 +47,7 @@ app.get('/api/health', (req, res) => res.json({ status: 'UniVibe API running �
 // MongoDB connect + server start
 const PORT = process.env.PORT || 5000;
 mongoose
-  .connect(process.env.MONGODB_URI)
+  .connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/univibe')
   .then(() => {
     console.log('✅ MongoDB connected');
     httpServer.listen(PORT, () => console.log(`🚀 UniVibe server running on port ${PORT}`));
