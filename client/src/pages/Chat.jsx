@@ -13,7 +13,7 @@ const initialConversations = [
     lastMsg: 'Did you check the DAG proof on slide 42?',
     time: '2m ago',
     messages: [
-      { sender: 'them', text: 'Hey Aarav! Are you working on the CS204 Dynamic Programming problem set?', time: '2:30 PM' },
+      { sender: 'them', text: 'Hey there! Are you working on the CS204 Dynamic Programming problem set?', time: '2:30 PM' },
       { sender: 'me', text: 'Hey Priya! Yes, just finished the memoization part. Stuck a bit on the DAG cycle detection problem.', time: '2:32 PM' },
       { sender: 'them', text: 'Did you check the DAG proof on slide 42? Prof. Mehta added a clean recurrence formula there.', time: '2:34 PM' },
     ],
@@ -40,7 +40,7 @@ const initialConversations = [
     lastMsg: 'Your note has been approved and verified for CS305.',
     time: '1h ago',
     messages: [
-      { sender: 'them', text: 'Hello Aarav, I reviewed your Network Paging writeup. Clean diagrams and well referenced.', time: '1:10 PM' },
+      { sender: 'them', text: 'Hello, I reviewed your Network Paging writeup. Clean diagrams and well referenced.', time: '1:10 PM' },
       { sender: 'them', text: 'Your note has been approved and verified for CS305.', time: '1:12 PM' },
       { sender: 'me', text: 'Thank you Professor! Appreciate the feedback on B+ tree indexing.', time: '1:15 PM' },
     ],

@@ -27,17 +27,18 @@ const seed = async () => {
 
     // Users
     const students = await User.create([
-      { name: 'Aarav Sharma', email: 'aarav@mit.edu', password: 'password123', role: 'student', university: 'MIT', department: 'Computer Science', year: '5th Semester', xp: 2840, streak: 14, verified: true, gpa: 3.88 },
-      { name: 'Priya Singh', email: 'priya@stanford.edu', password: 'password123', role: 'student', university: 'Stanford', department: 'Data Science', year: '3rd Year', xp: 1920, streak: 7, verified: true, gpa: 3.95 },
-      { name: 'Kevin Lin', email: 'kevin@mit.edu', password: 'password123', role: 'student', university: 'MIT', department: 'Computer Science', year: '4th Year', xp: 3200, streak: 21, verified: true, gpa: 3.72 },
-      { name: 'Devon Ray', email: 'devon@ucb.edu', password: 'password123', role: 'student', university: 'UC Berkeley', department: 'EECS', year: '2nd Year', xp: 980, streak: 3, gpa: 3.60 },
-      { name: 'Sofia Torres', email: 'sofia@stanford.edu', password: 'password123', role: 'student', university: 'Stanford', department: 'Computer Science', year: '4th Year', xp: 2100, streak: 10, verified: true, gpa: 3.80 },
-      { name: 'Liam Kim', email: 'liam@mit.edu', password: 'password123', role: 'student', university: 'MIT', department: 'Mathematics', year: '3rd Year', xp: 1560, streak: 5, gpa: 3.70 },
+      { name: 'Kiran Londhe', email: 'kiran.londhe@univibe.in', password: 'password123', role: 'student', university: 'Savitribai Phule Pune University (SPPU), Pune', department: 'Computer Engineering', year: 'Final Year (8th Sem)', classYear: 'Class of 2026', xp: 380, streak: 5, verified: true, gpa: 3.85, cgpa: '8.85', bio: 'Computer Engineering Scholar at SPPU 🎓. Focused on distributed systems, full-stack development, and campus knowledge sharing.' },
+      { name: 'Mukund Patil', email: 'mukund.patil@dypic.in', password: 'password123', role: 'student', university: 'Dr. D.Y. Patil Institute of Technology (DYPIC)', department: 'Computer Engineering', year: 'Junior (6th Sem)', classYear: 'Class of 2026', xp: 0, streak: 0, verified: true, gpa: 0, cgpa: '0.00', bio: 'Computer Engineering Student at DYPIC. Passionate about Web Applications, Algorithm Optimization, and Campus Peer Hub.' },
+      { name: 'Priya Singh', email: 'priya@stanford.in', password: 'password123', role: 'student', university: 'Savitribai Phule Pune University (SPPU), Pune', department: 'Data Science', year: '3rd Year', xp: 1920, streak: 7, verified: true, gpa: 3.95 },
+      { name: 'Kevin Lin', email: 'kevin@mit.in', password: 'password123', role: 'student', university: 'University of Mumbai, Mumbai', department: 'Computer Science', year: '4th Year', xp: 3200, streak: 21, verified: true, gpa: 3.72 },
+      { name: 'Devon Ray', email: 'devon@ucb.in', password: 'password123', role: 'student', university: 'COEP Technological University, Pune', department: 'EECS', year: '2nd Year', xp: 980, streak: 3, gpa: 3.60 },
+      { name: 'Sofia Torres', email: 'sofia@stanford.in', password: 'password123', role: 'student', university: 'Veermata Jijabai Technological Institute (VJTI), Mumbai', department: 'Computer Science', year: '4th Year', xp: 2100, streak: 10, verified: true, gpa: 3.80 },
+      { name: 'Liam Kim', email: 'liam@mit.in', password: 'password123', role: 'student', university: 'Savitribai Phule Pune University (SPPU), Pune', department: 'Mathematics', year: '3rd Year', xp: 1560, streak: 5, gpa: 3.70 },
     ]);
 
     const [teacher1, teacher2] = await User.create([
-      { name: 'Prof. Arjun Mehta', email: 'mehta@mit.edu', password: 'password123', role: 'teacher', university: 'MIT', department: 'Computer Science', verified: true, xp: 500 },
-      { name: 'Dr. Lisa Chen', email: 'lchen@stanford.edu', password: 'password123', role: 'teacher', university: 'Stanford', department: 'Data Science', verified: true, xp: 450 },
+      { name: 'Prof. Arjun Mehta', email: 'mehta@mit.in', password: 'password123', role: 'teacher', university: 'Savitribai Phule Pune University (SPPU), Pune', department: 'Computer Engineering', year: 'Faculty Lead / Academic Auditor', classYear: 'Faculty Lead', verified: true, xp: 4500, bio: 'Senior Faculty & Academic Notes Auditor. Reviewing curriculum compliance and issuing verified seals to notes.' },
+      { name: 'Prof. Mukund Patil', email: 'teacher@univibe.in', password: 'password123', role: 'teacher', university: 'Dr. D.Y. Patil Institute of Technology (DYPIC)', department: 'Computer Engineering', year: 'Faculty Lead', classYear: 'Faculty Lead', verified: true, xp: 3200, bio: 'Faculty in Computer Engineering. Evaluating and certifying campus notes.' },
     ]);
 
     console.log('👥 Users seeded');
@@ -86,14 +87,14 @@ const seed = async () => {
       { user: students[0]._id, title: 'HackMIT RSVP Confirmed', message: 'You\'ve successfully RSVP\'d to HackMIT 2025. See you there! 🚀', type: 'event', read: false },
       { user: students[0]._id, title: '14-Day Streak! 🔥', message: 'You\'ve maintained a 14-day coding streak on CodeArena. Keep it up!', type: 'achievement', read: true },
       { user: students[0]._id, title: 'New Reply on Your Discussion', message: 'Liam Kim replied to your CS 2810 DP Trees post', type: 'discussion', read: false },
-      { user: students[0]._id, title: 'Welcome to UniVibe! 🎓', message: 'Your .edu account has been verified. Explore campus features!', type: 'system', read: true },
+      { user: students[0]._id, title: 'Welcome to UniVibe! 🎓', message: 'Your .in account has been verified. Explore campus features!', type: 'system', read: true },
     ]);
     console.log('🔔 Notifications seeded');
 
     console.log('\n🎉 Database seeded successfully!');
     console.log('\n📧 Demo login credentials:');
-    console.log('   Student: aarav@mit.edu / password123');
-    console.log('   Teacher: mehta@mit.edu / password123');
+    console.log('   Student: kiran.londhe@univibe.in / password123');
+    console.log('   Teacher: mehta@mit.in / password123');
     process.exit(0);
   } catch (err) {
     console.error('❌ Seeding error:', err);

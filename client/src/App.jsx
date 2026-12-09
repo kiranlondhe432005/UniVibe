@@ -15,6 +15,7 @@ import CodeArena from './pages/CodeArena';
 import Chat from './pages/Chat';
 import Notifications from './pages/Notifications';
 import Profile from './pages/Profile';
+import RequireAuth from './components/RequireAuth';
 import { AuthProvider } from './context/AuthContext';
 import './index.css';
 
@@ -28,19 +29,20 @@ export default function App() {
         <Route path="/signup" element={<ChooseRole />} />
         <Route path="/signup-student" element={<SignupStudent />} />
         <Route path="/signup-teacher" element={<SignupTeacher />} />
-        
-        {/* Main Application Routes */}
-        <Route path="/dashboard" element={<Dashboard />} />
-        <Route path="/teacher-dashboard" element={<TeacherDashboard />} />
-        <Route path="/notes" element={<Notes />} />
-        <Route path="/notes-verification" element={<NotesVerification />} />
-        <Route path="/events" element={<Events />} />
-        <Route path="/discussions" element={<Discussions />} />
-        <Route path="/memes" element={<MemeZone />} />
-        <Route path="/codearena" element={<CodeArena />} />
-        <Route path="/chat" element={<Chat />} />
-        <Route path="/notifications" element={<Notifications />} />
-        <Route path="/profile" element={<Profile />} />
+
+        {/* Protected Application Routes (JWT Authentication Middleware) */}
+        <Route path="/dashboard" element={<RequireAuth><Dashboard /></RequireAuth>} />
+        <Route path="/teacher-dashboard" element={<RequireAuth teacherOnly><TeacherDashboard /></RequireAuth>} />
+        <Route path="/notes" element={<RequireAuth><Notes /></RequireAuth>} />
+        <Route path="/notes-verification" element={<RequireAuth teacherOnly><NotesVerification /></RequireAuth>} />
+        <Route path="/events" element={<RequireAuth><Events /></RequireAuth>} />
+        <Route path="/discussions" element={<RequireAuth><Discussions /></RequireAuth>} />
+        <Route path="/memes" element={<RequireAuth><MemeZone /></RequireAuth>} />
+        <Route path="/codearena" element={<RequireAuth><CodeArena /></RequireAuth>} />
+        <Route path="/chat" element={<RequireAuth><Chat /></RequireAuth>} />
+        <Route path="/notifications" element={<RequireAuth><Notifications /></RequireAuth>} />
+        <Route path="/profile" element={<RequireAuth><Profile /></RequireAuth>} />
+        <Route path="/profile/:id" element={<RequireAuth><Profile /></RequireAuth>} />
 
         {/* Catch-all */}
         <Route path="*" element={<Navigate to="/" replace />} />

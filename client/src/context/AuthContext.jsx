@@ -1,141 +1,785 @@
-import { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
+import { DEFAULT_UNIVERSITY } from '../data/universities';
 
 const AuthContext = createContext();
 const API = 'http://localhost:5000/api';
+const THIRTY_DAYS_SEC = 30 * 24 * 60 * 60; // 1 month in seconds
 
-const defaultStudentUser = {
-  _id: 'demo-student-id-101',
-  name: 'Aarav Sharma',
-  email: 'aarav@mit.edu',
+const getTodayDateStr = () => {
+  const d = new Date();
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const toBase64Url = (obj) => {
+  const json = JSON.stringify(obj);
+  const bytes = new TextEncoder().encode(json);
+  let binary = '';
+  bytes.forEach((b) => {
+    binary += String.fromCharCode(b);
+  });
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+
+const parseJwtPayload = (token) => {
+  try {
+    if (!token || typeof token !== 'string' || token === 'demo-token') return null;
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const decoded = atob(padded);
+    return JSON.parse(decoded);
+  } catch {
+    return null;
+  }
+};
+
+export const isTokenValid = (token) => {
+  const payload = parseJwtPayload(token);
+  if (!payload || typeof payload.exp !== 'number') return false;
+  return payload.exp * 1000 > Date.now();
+};
+
+const createOfflineJwtToken = (userId) => {
+  const iat = Math.floor(Date.now() / 1000);
+  const exp = iat + THIRTY_DAYS_SEC;
+  const header = toBase64Url({ alg: 'HS256', typ: 'JWT' });
+  const payload = toBase64Url({ id: String(userId), iat, exp, offline: true });
+  return `${header}.${payload}.univibe_local_sig`;
+};
+
+const defaultCampusCover = 'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?auto=format&fit=crop&w=1600&q=80';
+const defaultAvatarImg = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80';
+
+export const defaultStudentUser = {
+  _id: 'user-kiran',
+  name: 'Kiran Londhe',
+  username: 'kiran_londhe',
+  email: 'kiran.londhe@univibe.in',
   role: 'student',
-  university: 'Stanford University',
-  department: 'Computer Science',
-  year: 'CS 26 • Undergrad',
-  xp: 3840,
-  streak: 18,
+  university: DEFAULT_UNIVERSITY,
+  school: 'Department of Computer Engineering',
+  department: 'Computer Engineering',
+  year: 'Final Year (8th Sem)',
+  classYear: 'Class of 2026',
+  bio: 'Computer Engineering Scholar at SPPU 🎓. Focused on distributed systems, full-stack development, and campus knowledge sharing.',
+  profilePicture: defaultAvatarImg,
+  avatar: defaultAvatarImg,
+  coverImage: defaultCampusCover,
+  github: 'kiran-londhe',
+  linkedin: 'kiran-londhe',
+  portfolio: '',
+  followers: 14,
+  following: 8,
+  cgpa: '8.85',
+  gpa: 3.85,
+  xp: 380,
+  streak: 5,
+  lastProblemSolvedDate: '',
+  vaultCount: 4,
+  notesUploaded: 4,
+  notesAudited: 0,
+  memesCount: 2,
+  eventsCount: 3,
+  discussionsCount: 2,
+  problemsSolved: 6,
+  solvedProblems: [1, 2, 3],
   verified: true,
-  gpa: 3.88,
-  bio: 'Building distributed systems and algorithmic solvers. Competitive programmer & TA aspirant.',
 };
 
-const defaultTeacherUser = {
-  _id: 'demo-teacher-id-202',
+export const defaultTeacherUser = {
+  _id: 'teacher-mehta',
   name: 'Prof. Arjun Mehta',
-  email: 'mehta@mit.edu',
+  username: 'arjun_mehta',
+  email: 'mehta@mit.in',
   role: 'teacher',
-  university: 'MIT',
-  department: 'Computer Science',
-  designation: 'Associate Professor',
-  xp: 1200,
-  streak: 28,
+  university: DEFAULT_UNIVERSITY,
+  school: 'Faculty of Computer Engineering & Technology',
+  department: 'Computer Engineering',
+  designation: 'Senior Professor & Academic Auditor',
+  year: 'Faculty Lead / Academic Auditor',
+  classYear: 'Faculty Lead',
+  bio: 'Senior Faculty & Academic Notes Auditor. Reviewing curriculum compliance, issuing verified seals to notes, and mentoring student engineering pods.',
+  profilePicture: defaultAvatarImg,
+  avatar: defaultAvatarImg,
+  coverImage: defaultCampusCover,
+  github: 'prof-mehta',
+  linkedin: 'prof-mehta',
+  portfolio: '',
+  followers: 120,
+  following: 15,
+  cgpa: '4.00',
+  gpa: 4.0,
+  xp: 4500,
+  streak: 30,
+  lastProblemSolvedDate: '',
+  vaultCount: 25,
+  notesUploaded: 25,
+  notesAudited: 18,
+  memesCount: 0,
+  eventsCount: 8,
+  discussionsCount: 14,
+  problemsSolved: 40,
+  solvedProblems: [],
   verified: true,
-  bio: 'CS faculty teaching Advanced Algorithms, Graph Theory, and Distributed Systems.',
 };
+
+export const getUsersDb = () => {
+  try {
+    const raw = localStorage.getItem('uvUsersDb');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        // Normalize any legacy .edu keys to .in
+        const normalized = {};
+        Object.entries(parsed).forEach(([k, v]) => {
+          const newKey = k.endsWith('.edu') ? k.replace(/\.edu$/i, '.in') : k;
+          normalized[newKey] = {
+            ...v,
+            email: v?.email?.endsWith('.edu') ? v.email.replace(/\.edu$/i, '.in') : v?.email,
+          };
+        });
+        return normalized;
+      }
+    }
+  } catch (e) {}
+
+  const initialDb = {
+    'kiran.londhe@univibe.in': defaultStudentUser,
+    'mukund.patil@dypic.in': {
+      _id: 'user-mukund',
+      name: 'Mukund Patil',
+      username: 'mukund_patil',
+      email: 'mukund.patil@dypic.in',
+      role: 'student',
+      university: 'Dr. D. Y. Patil Institute of Technology (DYPIT), Pune',
+      school: 'DYPIC Engineering Faculty',
+      department: 'Computer Engineering',
+      year: 'Junior (6th Sem)',
+      classYear: 'Class of 2026',
+      designation: 'Undergraduate Scholar',
+      bio: 'Computer Engineering Scholar at DYPIC. Focused on full-stack web applications, algorithmic optimization, and peer-to-peer campus knowledge sharing.',
+      profilePicture: defaultAvatarImg,
+      avatar: defaultAvatarImg,
+      coverImage: defaultCampusCover,
+      github: '',
+      linkedin: '',
+      portfolio: '',
+      followers: 0,
+      following: 0,
+      cgpa: '0.00',
+      gpa: 0,
+      xp: 0,
+      streak: 0,
+      lastProblemSolvedDate: '',
+      vaultCount: 0,
+      notesUploaded: 0,
+      notesAudited: 0,
+      memesCount: 0,
+      eventsCount: 0,
+      discussionsCount: 0,
+      problemsSolved: 0,
+      solvedProblems: [],
+      verified: true,
+    },
+    'mehta@mit.in': defaultTeacherUser,
+    'teacher@univibe.in': {
+      _id: 'teacher-mukund',
+      name: 'Prof. Mukund Patil',
+      username: 'prof_mukund',
+      email: 'teacher@univibe.in',
+      role: 'teacher',
+      university: 'Dr. D. Y. Patil Institute of Technology (DYPIT), Pune',
+      school: 'DYPIC Faculty Desk',
+      department: 'Computer Engineering',
+      designation: 'Associate Professor & Academic Auditor',
+      year: 'Faculty Lead / Academic Auditor',
+      classYear: 'Faculty Lead',
+      bio: 'Faculty Lead in Computer Engineering. Evaluating and certifying campus notes.',
+      profilePicture: defaultAvatarImg,
+      avatar: defaultAvatarImg,
+      coverImage: defaultCampusCover,
+      github: '',
+      linkedin: '',
+      portfolio: '',
+      followers: 85,
+      following: 10,
+      cgpa: '4.00',
+      gpa: 4.0,
+      xp: 3200,
+      streak: 15,
+      lastProblemSolvedDate: '',
+      vaultCount: 15,
+      notesUploaded: 15,
+      notesAudited: 12,
+      memesCount: 0,
+      eventsCount: 6,
+      discussionsCount: 10,
+      problemsSolved: 20,
+      solvedProblems: [],
+      verified: true,
+    },
+  };
+
+  localStorage.setItem('uvUsersDb', JSON.stringify(initialDb));
+  return initialDb;
+};
+
+export const saveUserToDb = (userObj) => {
+  if (!userObj || !userObj.email) return;
+  const db = getUsersDb();
+  const key = userObj.email.toLowerCase();
+  db[key] = { ...(db[key] || {}), ...userObj };
+  localStorage.setItem('uvUsersDb', JSON.stringify(db));
+};
+
+const defaultNotifications = [
+  {
+    id: 'n1',
+    type: 'system',
+    icon: 'school',
+    color: '#7C3AED',
+    bg: '#EDE9FE',
+    title: 'Welcome to UniVibe 🎓',
+    message: 'Your collegiate digital account is live. Explore verified lecture notes, solve CodeArena problems, and connect with peers.',
+    time: 'Just now',
+    read: false,
+    link: '/dashboard',
+  },
+];
 
 export function AuthProvider({ children }) {
+  const [token, setToken] = useState(() => {
+    const savedToken = localStorage.getItem('uvToken');
+    if (isTokenValid(savedToken)) {
+      return savedToken;
+    }
+    localStorage.removeItem('uvToken');
+    localStorage.removeItem('uvUser');
+    return null;
+  });
+
   const [user, setUser] = useState(() => {
+    const savedToken = localStorage.getItem('uvToken');
+    if (!isTokenValid(savedToken)) {
+      return null;
+    }
     const saved = localStorage.getItem('uvUser');
     if (saved) {
       try {
-        return JSON.parse(saved);
-      } catch (e) {
-        return defaultStudentUser;
-      }
+        const parsed = JSON.parse(saved);
+        if (parsed && parsed.email) {
+          return parsed;
+        }
+      } catch (e) {}
     }
-    return defaultStudentUser;
+    return null;
   });
-  const [token, setToken] = useState(localStorage.getItem('uvToken') || 'demo-token');
-  const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
-    if (token && token !== 'demo-token') {
-      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-      axios
-        .get(`${API}/auth/me`)
-        .then((r) => {
-          setUser(r.data);
-          localStorage.setItem('uvUser', JSON.stringify(r.data));
-        })
-        .catch(() => {
-          // Keep current user state
-        });
-    }
-  }, [token]);
+  const [authChecking, setAuthChecking] = useState(() => {
+    const savedToken = localStorage.getItem('uvToken');
+    return isTokenValid(savedToken);
+  });
+  const [loading] = useState(false);
 
-  const login = async (email, password) => {
-    try {
-      const { data } = await axios.post(`${API}/auth/login`, { email, password });
-      setToken(data.token);
-      setUser(data.user);
-      localStorage.setItem('uvToken', data.token);
-      localStorage.setItem('uvUser', JSON.stringify(data.user));
-      axios.defaults.headers.common['Authorization'] = `Bearer ${data.token}`;
-      return data;
-    } catch (err) {
-      // Fallback demo login if server is offline
-      const isTeacher = email.includes('teacher') || email.includes('prof') || email.includes('mehta');
-      const fallbackUser = isTeacher
-        ? { ...defaultTeacherUser, email }
-        : { ...defaultStudentUser, email };
-      setToken('demo-token');
-      setUser(fallbackUser);
-      localStorage.setItem('uvToken', 'demo-token');
-      localStorage.setItem('uvUser', JSON.stringify(fallbackUser));
-      return { user: fallbackUser, token: 'demo-token' };
-    }
+  // Collapsible Sidebar state (persisted)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    return localStorage.getItem('uvSidebarCollapsed') === 'true';
+  });
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      localStorage.setItem('uvSidebarCollapsed', String(next));
+      return next;
+    });
   };
 
-  const loginAsDemo = (role = 'student') => {
-    const targetUser = role === 'teacher' ? defaultTeacherUser : defaultStudentUser;
-    setToken('demo-token');
-    setUser(targetUser);
-    localStorage.setItem('uvToken', 'demo-token');
-    localStorage.setItem('uvUser', JSON.stringify(targetUser));
-    return targetUser;
-  };
-
-  const register = async (payload) => {
-    try {
-      const { data } = await axios.post(`${API}/auth/register`, payload);
-      setToken(data.token);
-      setUser(data.user);
-      localStorage.setItem('uvToken', data.token);
-      localStorage.setItem('uvUser', JSON.stringify(data.user));
-      axios.defaults.headers.common['Authorization'] = `Bearer ${data.token}`;
-      return data;
-    } catch (err) {
-      // Fallback local registration
-      const newUser = {
-        _id: 'user-' + Date.now(),
-        name: payload.name || 'New User',
-        email: payload.email,
-        role: payload.role || 'student',
-        university: payload.university || 'Stanford University',
-        department: payload.department || 'Computer Science',
-        xp: 100,
-        streak: 1,
-        verified: true,
-        gpa: 3.8,
-      };
-      setToken('demo-token');
-      setUser(newUser);
-      localStorage.setItem('uvToken', 'demo-token');
-      localStorage.setItem('uvUser', JSON.stringify(newUser));
-      return { user: newUser, token: 'demo-token' };
+  // Notifications
+  const [notificationsList, setNotificationsList] = useState(() => {
+    const saved = localStorage.getItem('uvNotifications');
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch (e) {}
     }
-  };
+    return defaultNotifications;
+  });
 
-  const logout = () => {
+  const [unreadNotifications, setUnreadNotifications] = useState(() => {
+    const saved = localStorage.getItem('uvUnreadCount');
+    if (saved !== null) return Number(saved);
+    return defaultNotifications.filter((n) => !n.read).length;
+  });
+
+  const addNotification = useCallback((notif) => {
+    const newNotif = {
+      id: 'notif-' + Date.now(),
+      time: 'Just now',
+      read: false,
+      color: notif.type === 'note' ? '#16A34A' : notif.type === 'warning' ? '#D97706' : '#2563EB',
+      bg: notif.type === 'note' ? '#DCFCE7' : notif.type === 'warning' ? '#FEF3C7' : '#EFF6FF',
+      icon: notif.type === 'note' ? 'verified' : notif.type === 'warning' ? 'warning' : 'notifications',
+      ...notif,
+    };
+
+    setNotificationsList((prev) => {
+      const updated = [newNotif, ...prev];
+      localStorage.setItem('uvNotifications', JSON.stringify(updated));
+      return updated;
+    });
+
+    setUnreadNotifications((prev) => {
+      const next = prev + 1;
+      localStorage.setItem('uvUnreadCount', String(next));
+      return next;
+    });
+  }, []);
+
+  const logout = useCallback(() => {
     setUser(null);
     setToken(null);
     localStorage.removeItem('uvToken');
     localStorage.removeItem('uvUser');
     delete axios.defaults.headers.common['Authorization'];
+  }, []);
+
+  // Verify stored JWT with server on mount / token change
+  useEffect(() => {
+    if (!token || !isTokenValid(token)) {
+      if (token) logout();
+      setAuthChecking(false);
+      return;
+    }
+
+    axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+
+    const payload = parseJwtPayload(token);
+    // If token was issued offline while server was down, keep client session valid until exp
+    if (payload?.offline) {
+      setAuthChecking(false);
+      return;
+    }
+
+    let cancelled = false;
+    setAuthChecking(true);
+    axios
+      .get(`${API}/auth/me`)
+      .then((r) => {
+        if (cancelled) return;
+        if (r.data && r.data.email) {
+          setUser((prev) => {
+            const merged = { ...(prev || {}), ...r.data };
+            localStorage.setItem('uvUser', JSON.stringify(merged));
+            saveUserToDb(merged);
+            return merged;
+          });
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        // If server explicitly rejects token as invalid/expired (401), log out
+        if (err?.response?.status === 401) {
+          logout();
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setAuthChecking(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, logout]);
+
+  // Global axios 401 interceptor
+  useEffect(() => {
+    const interceptor = axios.interceptors.response.use(
+      (res) => res,
+      (err) => {
+        if (err?.response?.status === 401 && !err.config?.url?.includes('/auth/login')) {
+          logout();
+        }
+        return Promise.reject(err);
+      }
+    );
+    return () => axios.interceptors.response.eject(interceptor);
+  }, [logout]);
+
+  const clearUnreadNotifications = () => {
+    setUnreadNotifications(0);
+    localStorage.setItem('uvUnreadCount', '0');
+    setNotificationsList((prev) => {
+      const updated = prev.map((n) => ({ ...n, read: true }));
+      localStorage.setItem('uvNotifications', JSON.stringify(updated));
+      return updated;
+    });
   };
 
+  // Profile Edit Handler (followers/following counts cannot be manually edited)
+  const updateProfile = async (profileData) => {
+    const {
+      followers: _ignoredFollowers,
+      following: _ignoredFollowing,
+      followerIds: _ignoredFollowerIds,
+      followingIds: _ignoredFollowingIds,
+      ...safeProfileData
+    } = profileData || {};
+
+    setUser((prev) => {
+      if (!prev) return prev;
+      const updated = {
+        ...prev,
+        ...safeProfileData,
+        cgpa: safeProfileData.cgpa !== undefined ? String(safeProfileData.cgpa) : prev.cgpa,
+        bio: safeProfileData.bio !== undefined ? safeProfileData.bio : prev.bio,
+        profilePicture: safeProfileData.profilePicture !== undefined ? safeProfileData.profilePicture : prev.profilePicture,
+        avatar: safeProfileData.profilePicture !== undefined ? safeProfileData.profilePicture : prev.profilePicture,
+        coverImage: safeProfileData.coverImage !== undefined ? safeProfileData.coverImage : prev.coverImage,
+        github: safeProfileData.github !== undefined ? safeProfileData.github : prev.github,
+        linkedin: safeProfileData.linkedin !== undefined ? safeProfileData.linkedin : prev.linkedin,
+        portfolio: safeProfileData.portfolio !== undefined ? safeProfileData.portfolio : prev.portfolio,
+      };
+      localStorage.setItem('uvUser', JSON.stringify(updated));
+      saveUserToDb(updated);
+      return updated;
+    });
+
+    if (token && isTokenValid(token)) {
+      try {
+        await axios.put(`${API}/users/profile`, safeProfileData);
+      } catch (e) {
+        console.error('Profile sync error:', e);
+      }
+    }
+  };
+
+  // Follow / Unfollow peer action: only affects target's followers & current user's following
+  const followUser = async (targetUserId) => {
+    if (!targetUserId || !user || String(targetUserId) === String(user._id)) {
+      return null;
+    }
+
+    if (token && isTokenValid(token)) {
+      try {
+        const { data } = await axios.post(`${API}/users/follow/${targetUserId}`);
+        if (data && data.success) {
+          setUser((prev) => {
+            if (!prev) return prev;
+            const updated = {
+              ...prev,
+              following: data.currentUserFollowing ?? prev.following,
+              followingIds: data.followingIds ?? prev.followingIds,
+            };
+            localStorage.setItem('uvUser', JSON.stringify(updated));
+            saveUserToDb(updated);
+            return updated;
+          });
+          return data;
+        }
+      } catch (err) {
+        if (err?.response) {
+          throw new Error(err.response.data?.message || 'Unable to follow user');
+        }
+      }
+    }
+
+    // Offline fallback
+    const currentFollowingIds = Array.isArray(user.followingIds) ? [...user.followingIds] : [];
+    const targetIdStr = String(targetUserId);
+    const already = currentFollowingIds.includes(targetIdStr);
+    const nextFollowingIds = already
+      ? currentFollowingIds.filter((fid) => fid !== targetIdStr)
+      : [...currentFollowingIds, targetIdStr];
+    const nextFollowingCount = Math.max(0, (Number(user.following) || 0) + (already ? -1 : 1));
+
+    setUser((prev) => {
+      if (!prev) return prev;
+      const updated = {
+        ...prev,
+        following: nextFollowingCount,
+        followingIds: nextFollowingIds,
+      };
+      localStorage.setItem('uvUser', JSON.stringify(updated));
+      saveUserToDb(updated);
+      return updated;
+    });
+
+    return {
+      success: true,
+      following: !already,
+      followingIds: nextFollowingIds,
+      currentUserFollowing: nextFollowingCount,
+    };
+  };
+
+  // Activity stat increments
+  const incrementStat = (statName, amount = 1) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const currentVal = Number(prev[statName]) || 0;
+      const newVal = Math.max(0, currentVal + amount);
+
+      const updates = {
+        [statName]: newVal,
+      };
+
+      if (statName === 'notesUploaded') {
+        updates.vaultCount = Math.max(0, (Number(prev.vaultCount) || 0) + amount);
+        updates.xp = (Number(prev.xp) || 0) + 20;
+      } else if (statName === 'vaultCount') {
+        updates.notesUploaded = Math.max(0, (Number(prev.notesUploaded) || 0) + amount);
+      } else if (statName === 'memesCount') {
+        updates.xp = (Number(prev.xp) || 0) + 10;
+      } else if (statName === 'discussionsCount') {
+        updates.xp = (Number(prev.xp) || 0) + 10;
+      }
+
+      const updated = {
+        ...prev,
+        ...updates,
+      };
+
+      localStorage.setItem('uvUser', JSON.stringify(updated));
+      saveUserToDb(updated);
+
+      if (token && isTokenValid(token)) {
+        const typeMap = {
+          notesUploaded: 'note',
+          vaultCount: 'note',
+          memesCount: 'meme',
+          discussionsCount: 'discussion',
+        };
+        const activityType = typeMap[statName];
+        if (activityType) {
+          axios
+            .post(`${API}/users/activity`, {
+              type: activityType,
+              xp: statName.includes('note') ? 20 : 10,
+            })
+            .catch(() => {});
+        }
+      }
+
+      return updated;
+    });
+  };
+
+  // CodeArena problem solved increment
+  const markProblemSolved = (problemId, xpEarned = 10) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const solvedList = Array.isArray(prev.solvedProblems) ? [...prev.solvedProblems] : [];
+      const numId = Number(problemId);
+      const isNew = !solvedList.includes(numId);
+
+      if (isNew) {
+        solvedList.push(numId);
+      }
+
+      const today = getTodayDateStr();
+      let newStreak = Number(prev.streak) || 0;
+      let lastDate = prev.lastProblemSolvedDate || '';
+
+      if (lastDate !== today) {
+        newStreak += 1;
+        lastDate = today;
+      }
+
+      const updated = {
+        ...prev,
+        problemsSolved: (Number(prev.problemsSolved) || 0) + (isNew ? 1 : 0),
+        xp: (Number(prev.xp) || 0) + (isNew ? xpEarned : 0),
+        streak: newStreak,
+        lastProblemSolvedDate: lastDate,
+        solvedProblems: solvedList,
+      };
+
+      localStorage.setItem('uvUser', JSON.stringify(updated));
+      saveUserToDb(updated);
+
+      if (token && isTokenValid(token) && isNew) {
+        axios
+          .post(`${API}/users/activity`, {
+            type: 'problem',
+            problemId: numId,
+            xp: xpEarned,
+          })
+          .catch(() => {});
+      }
+
+      return updated;
+    });
+  };
+
+  const login = async (email, password, selectedUniversity) => {
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!cleanEmail || !password) {
+      throw new Error('Please enter both email and password.');
+    }
+
+    // 1. Try real server API
+    try {
+      const { data } = await axios.post(`${API}/auth/login`, { email: cleanEmail, password });
+      if (data && data.user && data.token) {
+        const enrichedUser = selectedUniversity
+          ? { ...data.user, university: data.user.university || selectedUniversity }
+          : data.user;
+        setToken(data.token);
+        setUser(enrichedUser);
+        localStorage.setItem('uvToken', data.token);
+        localStorage.setItem('uvUser', JSON.stringify(enrichedUser));
+        saveUserToDb(enrichedUser);
+        axios.defaults.headers.common['Authorization'] = `Bearer ${data.token}`;
+        return { user: enrichedUser, token: data.token };
+      }
+    } catch (err) {
+      // If server responded with an explicit auth error (401/400), surface it
+      if (err?.response) {
+        throw new Error(err.response.data?.message || 'Invalid credentials or account not registered.');
+      }
+    }
+
+    // 2. Network offline fallback: only allow already registered users in local uvUsersDb
+    const db = getUsersDb();
+    const matchedUser = db[cleanEmail];
+    if (!matchedUser) {
+      throw new Error('Account not found. Please sign up first.');
+    }
+    if (matchedUser.password && matchedUser.password !== password) {
+      throw new Error('Invalid password.');
+    }
+
+    const offlineToken = createOfflineJwtToken(matchedUser._id);
+    const { password: _pw, ...safeUser } = matchedUser;
+    setToken(offlineToken);
+    setUser(safeUser);
+    localStorage.setItem('uvToken', offlineToken);
+    localStorage.setItem('uvUser', JSON.stringify(safeUser));
+    axios.defaults.headers.common['Authorization'] = `Bearer ${offlineToken}`;
+    return { user: safeUser, token: offlineToken };
+  };
+
+  const loginAsDemo = async (role = 'student') => {
+    const email = role === 'teacher' ? 'mehta@mit.in' : 'kiran.londhe@univibe.in';
+    const res = await login(email, 'password123');
+    return res.user;
+  };
+
+  // User Registration: Starts with 0 default stats, saves to database and issues 30-day JWT
+  const register = async (payload) => {
+    const cleanEmail = (payload.email || '').trim().toLowerCase();
+    const isTeacher = payload.role === 'teacher';
+
+    try {
+      const { data } = await axios.post(`${API}/auth/register`, payload);
+      if (data && data.user && data.token) {
+        setToken(data.token);
+        setUser(data.user);
+        localStorage.setItem('uvToken', data.token);
+        localStorage.setItem('uvUser', JSON.stringify(data.user));
+        saveUserToDb(data.user);
+        axios.defaults.headers.common['Authorization'] = `Bearer ${data.token}`;
+        return data;
+      }
+    } catch (err) {
+      if (err?.response) {
+        throw new Error(err.response.data?.message || 'Registration failed.');
+      }
+    }
+
+    // Network offline fallback
+    const newUser = {
+      _id: 'user-' + Date.now(),
+      name: payload.name || (isTeacher ? 'Prof. Faculty Member' : 'Campus Scholar'),
+      username: (payload.name || cleanEmail.split('@')[0] || 'scholar')
+        .toLowerCase()
+        .replace(/[^a-z0-9_]/g, '_'),
+      email: cleanEmail,
+      password: payload.password,
+      role: isTeacher ? 'teacher' : 'student',
+      university: payload.university || DEFAULT_UNIVERSITY,
+      school: payload.school || (isTeacher ? 'Faculty of Computer Engineering' : 'Department of Computer Engineering'),
+      department: payload.department || 'Computer Engineering',
+      year: payload.year || payload.semester || (isTeacher ? 'Faculty Lead' : 'Semester 3 (2nd Year)'),
+      classYear: payload.gradYear ? `Class of ${payload.gradYear}` : isTeacher ? 'Faculty Lead' : 'Class of 2027',
+      designation: payload.designation || (isTeacher ? 'Associate Professor' : 'Undergraduate Student'),
+      semester: payload.semester || '',
+      gradYear: payload.gradYear || '',
+      experience: payload.experience || '',
+      phone: payload.phone || '',
+      dob: payload.dob || '',
+      pronouns: payload.pronouns || '',
+      gender: payload.gender || '',
+      verificationDocName: payload.verificationDocName || '',
+      bio: '',
+      profilePicture: defaultAvatarImg,
+      avatar: defaultAvatarImg,
+      coverImage: defaultCampusCover,
+      github: '',
+      linkedin: '',
+      portfolio: '',
+      followers: 0,
+      following: 0,
+      cgpa: '0.00',
+      gpa: 0,
+      xp: 0,
+      streak: 0,
+      lastProblemSolvedDate: '',
+      vaultCount: 0,
+      notesUploaded: 0,
+      notesAudited: 0,
+      memesCount: 0,
+      eventsCount: 0,
+      discussionsCount: 0,
+      problemsSolved: 0,
+      solvedProblems: [],
+      verified: true,
+    };
+
+    saveUserToDb(newUser);
+    const { password: _pw, ...safeUser } = newUser;
+    const offlineToken = createOfflineJwtToken(safeUser._id);
+    setToken(offlineToken);
+    setUser(safeUser);
+    localStorage.setItem('uvToken', offlineToken);
+    localStorage.setItem('uvUser', JSON.stringify(safeUser));
+    axios.defaults.headers.common['Authorization'] = `Bearer ${offlineToken}`;
+    return { user: safeUser, token: offlineToken };
+  };
+
+  const isAuthenticated = Boolean(user && isTokenValid(token));
+
   return (
-    <AuthContext.Provider value={{ user, setUser, token, loading, login, loginAsDemo, register, logout }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        setUser,
+        token,
+        isAuthenticated,
+        authChecking,
+        loading,
+        login,
+        loginAsDemo,
+        register,
+        logout,
+        incrementStat,
+        markProblemSolved,
+        updateProfile,
+        followUser,
+        unreadNotifications,
+        clearUnreadNotifications,
+        notificationsList,
+        addNotification,
+        sidebarCollapsed,
+        toggleSidebar,
+        setSidebarCollapsed,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

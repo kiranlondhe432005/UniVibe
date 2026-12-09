@@ -124,7 +124,25 @@ export default function Dashboard() {
   }, []);
 
   const days = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-  const streak = user?.streak || 18;
+  const streak = Number(user?.streak) || 0;
+  const xp = Number(user?.xp) || 0;
+  const notesCount = Number(user?.notesUploaded) || 0;
+  const problemsSolved = Number(user?.problemsSolved) || 0;
+  const memesCount = Number(user?.memesCount) || 0;
+
+  // Dynamic Solver Tier
+  const solverTier =
+    xp === 0
+      ? 'Tier 0 Novice'
+      : xp < 200
+      ? 'Tier 1 Apprentice'
+      : xp < 1000
+      ? 'Tier 2 Intermediate'
+      : xp < 2500
+      ? 'Tier 3 Senior Solver'
+      : 'Tier 4 Elite Solver';
+
+  const xpProgressPercent = Math.min(100, Math.max(8, (xp % 1000) / 10));
 
   return (
     <div className="sidebar-layout">
@@ -147,7 +165,7 @@ export default function Dashboard() {
                   <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', backgroundColor: '#F3F4F6', padding: '0.375rem 0.875rem', borderRadius: 9999, fontSize: '0.75rem', color: '#6B7280' }}>
                       <span style={{ width: 7, height: 7, borderRadius: '50%', backgroundColor: '#16A34A', animation: 'beaconPulse 2s infinite' }} />
-                      Semester 5 • {user?.department || 'Computer Science'} • {user?.university || 'Stanford University'} Vault Connected
+                      {user?.year || '1st Year'} • {user?.department || 'Computer Science'} • {user?.university || 'University'}
                     </div>
                     <span className="badge badge-amber">
                       <span className="material-symbols-outlined" style={{ fontSize: '0.8125rem' }}>alarm</span>
@@ -155,10 +173,10 @@ export default function Dashboard() {
                     </span>
                   </div>
                   <h1 style={{ fontSize: '1.75rem', fontWeight: 800, color: '#111827', letterSpacing: '-0.02em', marginBottom: '0.5rem' }}>
-                    Hey {user?.name?.split(' ')[0] || 'Aarav'}, ready to ace this semester? 👋
+                    Hey {user?.name?.split(' ')[0] || 'Scholar'}, ready to ace this semester? 👋
                   </h1>
                   <p style={{ fontSize: '0.875rem', color: '#6B7280', marginBottom: '1.25rem' }}>
-                    Keeping pace with CS2810 & Database Systems. 4 assignments completed ahead of schedule this week.
+                    Welcome to your collegiate dashboard. Upload notes, solve CodeArena challenges, and interact with your campus peers.
                   </p>
 
                   {/* Progress bar */}
@@ -166,29 +184,29 @@ export default function Dashboard() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.625rem' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                         <span className="material-symbols-outlined" style={{ color: '#16A34A', fontSize: '1.125rem' }}>calendar_view_week</span>
-                        <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#111827' }}>Week 8 of 16</span>
-                        <span style={{ color: '#6B7280', fontSize: '0.8125rem' }}>(50% Completed)</span>
+                        <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#111827' }}>Academic Semester</span>
+                        <span style={{ color: '#6B7280', fontSize: '0.8125rem' }}>(In Progress)</span>
                       </div>
                       <Link to="/notes" style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827', display: 'flex', alignItems: 'center', gap: 3 }}>
-                        View Syllabus <span className="material-symbols-outlined" style={{ fontSize: '0.875rem' }}>arrow_forward</span>
+                        View Notes Vault <span className="material-symbols-outlined" style={{ fontSize: '0.875rem' }}>arrow_forward</span>
                       </Link>
                     </div>
                     <div className="progress-bar-track">
                       <div className="progress-bar-fill bar-shimmer" style={{ width: '50%' }} />
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '0.5rem', fontSize: '0.6875rem', color: '#6B7280' }}>
-                      <span>Aug 28 • Fall Kickoff</span>
+                      <span>Semester Start</span>
                       <span style={{ fontWeight: 600, color: '#16A34A' }}>● Midterm Checkpoint</span>
-                      <span>Dec 18 • Finals Week</span>
+                      <span>Finals Week</span>
                     </div>
                   </div>
 
-                  {/* Stats */}
+                  {/* Dynamic User Stats */}
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '0.75rem' }}>
                     {[
-                      { icon: 'grade', tint: '#FEF3C7', color: '#B45309', val: user?.gpa || '3.88', lbl: 'Cumulative GPA' },
-                      { icon: 'verified', tint: '#DCFCE7', color: '#15803D', val: '14', lbl: 'Notes Verified' },
-                      { icon: 'event_available', tint: '#EDE9FE', color: '#8B5CF6', val: '3', lbl: 'Upcoming RSVPs' },
+                      { icon: 'grade', tint: '#FEF3C7', color: '#B45309', val: `${user?.cgpa || (user?.gpa ? Number(user.gpa).toFixed(2) : '0.00')} CGPA`, lbl: 'Cumulative CGPA' },
+                      { icon: 'menu_book', tint: '#DCFCE7', color: '#15803D', val: `${user?.vaultCount !== undefined ? user.vaultCount : notesCount} Vaults`, lbl: 'Vaults & Notes' },
+                      { icon: 'terminal', tint: '#EFF6FF', color: '#2563EB', val: `${problemsSolved} Solved`, lbl: 'Problems Solved' },
                     ].map((s) => (
                       <div key={s.lbl} style={{ backgroundColor: '#F9FAFB', border: '1px solid #E5E7EB', borderRadius: '0.75rem', padding: '0.875rem', display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
                         <div style={{ width: 40, height: 40, borderRadius: '0.625rem', backgroundColor: s.tint, color: s.color, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -215,50 +233,61 @@ export default function Dashboard() {
                     </span>
                   </div>
 
-                  {/* Streak */}
-                  <div style={{ backgroundColor: '#F9FAFB', border: '1px solid #E5E7EB', borderRadius: '0.75rem', padding: '0.875rem', marginBottom: '1rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', fontWeight: 700, color: '#111827' }}>
-                        <span style={{ fontSize: '1.125rem' }}>🔥</span> {streak}-Day Streak
-                      </div>
-                      <span className="badge badge-amber streak-halo">+50 XP Today</span>
-                    </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 4, textAlign: 'center' }}>
-                      {days.map((d, i) => {
-                        const done = i < 6;
-                        return (
-                          <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
-                            <span style={{ fontSize: '0.625rem', color: '#6B7280', fontWeight: 500 }}>{d}</span>
-                            <div style={{ width: 28, height: 28, borderRadius: '0.375rem', backgroundColor: done ? '#EA580C' : '#FEF3C7', color: done ? '#FFFFFF' : '#B45309', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.625rem', border: done ? 'none' : '1px solid #F59E0B' }}>
-                              <span className="material-symbols-outlined" style={{ fontSize: '0.875rem' }}>{done ? 'check' : 'bolt'}</span>
-                            </div>
+                  {/* Dynamic Streak (5 Consecutive Days Engine) */}
+                  {(() => {
+                    const consecutiveDays = Number(user?.consecutiveDays) || 1;
+                    const cycleDay = consecutiveDays % 5 === 0 ? 5 : consecutiveDays % 5;
+                    return (
+                      <div style={{ backgroundColor: '#F9FAFB', border: '1px solid #E5E7EB', borderRadius: '0.75rem', padding: '0.875rem', marginBottom: '1rem' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', fontWeight: 700, color: '#111827' }}>
+                            <span style={{ fontSize: '1.125rem' }}>🔥</span> {streak} Days Streak
                           </div>
-                        );
-                      })}
-                    </div>
-                  </div>
+                          <span className="badge badge-amber streak-halo">Day {cycleDay}/5 (Next: +5 Days)</span>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6, textAlign: 'center' }}>
+                          {[1, 2, 3, 4, 5].map((d) => {
+                            const done = d <= cycleDay;
+                            return (
+                              <div key={d} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
+                                <span style={{ fontSize: '0.625rem', color: '#6B7280', fontWeight: 600 }}>D{d}</span>
+                                <div style={{ width: '100%', height: 28, borderRadius: '0.375rem', backgroundColor: done ? '#EA580C' : '#FEF3C7', color: done ? '#FFFFFF' : '#B45309', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.625rem', border: done ? 'none' : '1px solid #F59E0B' }}>
+                                  <span className="material-symbols-outlined" style={{ fontSize: '0.875rem' }}>{done ? 'check' : 'bolt'}</span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <div style={{ marginTop: '0.5rem', fontSize: '0.6875rem', color: '#9A3412', textAlign: 'center' }}>
+                          5 consecutive days active = +5 Days streak. Miss a day = resets to 0.
+                        </div>
+                      </div>
+                    );
+                  })()}
 
-                  {/* XP bar */}
+                  {/* Dynamic XP bar */}
                   <div style={{ marginBottom: '1rem' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.375rem' }}>
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.25rem' }}>
-                        <span style={{ fontSize: '1.5rem', fontWeight: 800, color: '#111827' }}>{user?.xp?.toLocaleString() || '3,840'}</span>
+                        <span style={{ fontSize: '1.5rem', fontWeight: 800, color: '#111827' }}>{xp.toLocaleString()}</span>
                         <span style={{ fontSize: '0.75rem', color: '#6B7280', fontWeight: 600 }}>XP</span>
                       </div>
-                      <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827' }}>Rank #14 Stanford</span>
+                      <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827' }}>
+                        {xp === 0 ? 'Unranked' : `#${Math.max(1, 100 - Math.floor(xp / 40))} Campus Rank`}
+                      </span>
                     </div>
                     <div className="progress-bar-track">
-                      <div className="progress-bar-fill bar-shimmer" style={{ width: '78%', backgroundColor: '#16A34A' }} />
+                      <div className="progress-bar-fill bar-shimmer" style={{ width: `${xpProgressPercent}%`, backgroundColor: '#16A34A' }} />
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.6875rem', color: '#6B7280', marginTop: '0.25rem' }}>
-                      <span>Tier 4 Elite Solver</span>
-                      <span style={{ fontWeight: 500, color: '#111827' }}>160 XP to Master</span>
+                      <span>{solverTier}</span>
+                      <span style={{ fontWeight: 500, color: '#111827' }}>{problemsSolved} Solved</span>
                     </div>
                   </div>
 
                   <Link to="/codearena" className="btn btn-primary btn-press" style={{ width: '100%', padding: '0.625rem', borderRadius: '0.75rem', marginTop: 'auto' }}>
                     <span className="material-symbols-outlined" style={{ fontSize: '1rem' }}>swords</span>
-                    Enter Daily Duel (24m left)
+                    Practice DSA Problems
                   </Link>
                 </div>
               </div>
@@ -284,18 +313,18 @@ export default function Dashboard() {
                       <div key={d._id} className="card card-sm hover-lift" style={{ padding: '1rem', backgroundColor: '#FFFFFF' }}>
                         <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem' }}>
                           <div style={{ width: 38, height: 38, borderRadius: '50%', backgroundColor: '#F3F4F6', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.75rem', flexShrink: 0, color: '#111827', border: '1px solid #E5E7EB' }}>
-                            {d.author?.name?.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()}
+                            {d.author?.name?.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase() || 'UV'}
                           </div>
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <div style={{ display: 'flex', gap: '0.375rem', marginBottom: '0.25rem', flexWrap: 'wrap' }}>
                               {d.course && <span className="badge badge-gray" style={{ textTransform: 'uppercase', letterSpacing: '0.06em' }}>{d.course}</span>}
-                              <span style={{ fontSize: '0.6875rem', color: '#6B7280' }}>{d.author?.name}</span>
+                              <span style={{ fontSize: '0.6875rem', color: '#6B7280' }}>{d.author?.name || 'Peer'}</span>
                             </div>
                             <p style={{ fontSize: '0.875rem', fontWeight: 600, color: '#111827', marginBottom: '0.125rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.title}</p>
                             <p style={{ fontSize: '0.75rem', color: '#6B7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.body}</p>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.75rem', color: '#6B7280', flexShrink: 0 }}>
-                            <span className="material-symbols-outlined" style={{ fontSize: '1rem' }}>keyboard_arrow_up</span>
+                            <span className="material-symbols-outlined" style={{ fontSize: '1rem', color: '#EF4444', fontVariationSettings: "'FILL' 1" }}>favorite</span>
                             <span style={{ fontWeight: 600, color: '#111827' }}>{d.upvotes?.length || 0}</span>
                           </div>
                         </div>
@@ -367,8 +396,8 @@ export default function Dashboard() {
                       </div>
                       <div style={{ borderTop: '1px solid #F3F4F6', paddingTop: '0.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <div style={{ display: 'flex', gap: '0.625rem', color: '#6B7280', fontSize: '0.6875rem' }}>
-                          <span style={{ display: 'flex', gap: 2, alignItems: 'center' }}><span className="material-symbols-outlined" style={{ fontSize: '0.875rem' }}>download</span> {note.downloads?.toLocaleString()}</span>
-                          <span style={{ display: 'flex', gap: 2, alignItems: 'center', color: '#F59E0B', fontWeight: 600 }}><span className="material-symbols-outlined" style={{ fontSize: '0.875rem' }}>star</span> {note.rating}</span>
+                          <span style={{ display: 'flex', gap: '4px', alignItems: 'center' }}><span className="material-symbols-outlined" style={{ fontSize: '0.875rem' }}>download</span> {note.downloads?.toLocaleString() || 0}</span>
+                          <span style={{ display: 'flex', gap: '4px', alignItems: 'center', color: '#F59E0B', fontWeight: 600 }}><span className="material-symbols-outlined" style={{ fontSize: '0.875rem' }}>star</span> {note.rating || 4.9}</span>
                         </div>
                         <Link to="/notes" className="btn btn-primary btn-press" style={{ height: 30, fontSize: '0.75rem', padding: '0 0.75rem', borderRadius: '0.5rem' }}>
                           <span className="material-symbols-outlined" style={{ fontSize: '0.875rem' }}>download</span> View

@@ -9,7 +9,7 @@ const features = [
 ];
 
 const steps = [
-  { n: '01', title: 'Sign Up', desc: 'Join using your official .edu college email in under 60 seconds with instant SSO.', icon: 'domain_verification' },
+  { n: '01', title: 'Sign Up', desc: 'Join using your official .in college email in under 60 seconds with instant SSO.', icon: 'domain_verification' },
   { n: '02', title: 'Get Verified', desc: 'Unlock instant access to verified campus vaults, department channels, and peer networks.', icon: 'lock_open' },
   { n: '03', title: 'Explore & Excel', desc: 'Collaborate on notes, compete in code sprints, RSVP to hackathons, and level up.', icon: 'trending_up' },
 ];
@@ -62,7 +62,7 @@ export default function Landing() {
               <Link to="/signup" className="btn btn-primary btn-press" style={{ padding:'0.75rem 1.75rem', fontSize:'0.9375rem', borderRadius:'0.75rem' }}>
                 Get Started <span className="material-symbols-outlined" style={{ fontSize:'1.125rem' }}>arrow_forward</span>
               </Link>
-              <Link to="/login" className="btn btn-secondary btn-press" style={{ padding:'0.75rem 1.75rem', fontSize:'0.9375rem', borderRadius:'0.75rem' }}>Login with .edu</Link>
+              <Link to="/login" className="btn btn-secondary btn-press" style={{ padding:'0.75rem 1.75rem', fontSize:'0.9375rem', borderRadius:'0.75rem' }}>Login</Link>
             </div>
 
             {/* Hero cards */}
@@ -177,13 +177,13 @@ export default function Landing() {
                 </div>
               ) : (
                 <form onSubmit={e => { e.preventDefault(); setSubmitted(true); }} style={{ display:'flex', gap:'0.75rem', justifyContent:'center', flexWrap:'wrap' }}>
-                  <input className="form-input" style={{ maxWidth:320 }} type="email" required placeholder="student@university.edu" value={email} onChange={e => setEmail(e.target.value)} />
+                  <input className="form-input" style={{ maxWidth:320 }} type="email" required placeholder="student@university.in" value={email} onChange={e => setEmail(e.target.value)} />
                   <button type="submit" className="btn btn-primary btn-press">Join UniVibe Now</button>
                 </form>
               )}
               <p style={{ fontSize:'0.75rem', color:'#6B7280', marginTop:'1rem', display:'flex', alignItems:'center', justifyContent:'center', gap:4 }}>
                 <span className="material-symbols-outlined" style={{ color:'#16A34A', fontSize:'1rem' }}>check</span>
-                Free for all verified college students with an .edu address
+                Free for all verified college students with an .in address
               </p>
             </div>
           </div>

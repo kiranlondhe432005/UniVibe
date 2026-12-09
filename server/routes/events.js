@@ -1,9 +1,9 @@
 const express = require('express');
 const router = express.Router();
 const Event = require('../models/Event');
-const { protect } = require('../middleware/auth');
+const { authentication, protect } = require('../middleware/auth');
 
-router.get('/', async (req, res) => {
+router.get('/', authentication, async (req, res) => {
   try {
     const { category } = req.query;
     const query = {};

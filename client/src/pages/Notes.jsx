@@ -1,110 +1,30 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import Topbar from '../components/Topbar';
 import { useAuth, API } from '../context/AuthContext';
 import axios from 'axios';
-
-const defaultNotes = [
-  {
-    _id: 'n1',
-    title: 'Data Structures & Algorithms Vault: Graph Algorithms & Dynamic Programming',
-    description: 'Complete set of annotated dynamic programming trees, BFS/DFS proofs, and Midterm review recaps.',
-    course: 'CS204',
-    subject: 'Algorithms',
-    university: 'Stanford University',
-    professor: 'Prof. Leiserson',
-    downloads: 4210,
-    rating: 4.9,
-    ratingCount: 342,
-    verified: true,
-    pages: 64,
-    tags: ['algorithms', 'graphs', 'DP'],
-  },
-  {
-    _id: 'n2',
-    title: 'Database Management Systems: B+ Trees, Indexing & Normalization Cheatsheet',
-    description: 'Stanford DB systems condensed notes with SQL optimization rules and query planning diagrams.',
-    course: 'CS301',
-    subject: 'Databases',
-    university: 'Stanford University',
-    professor: 'Dr. Widom',
-    downloads: 2940,
-    rating: 4.8,
-    ratingCount: 218,
-    verified: true,
-    pages: 48,
-    tags: ['databases', 'SQL', 'B-trees'],
-  },
-  {
-    _id: 'n3',
-    title: 'Operating Systems: Concurrency, Semaphores & Virtual Memory Illustrated',
-    description: 'UC Berkeley complete diagrammatic memory paging breakdowns with annotated diagrams.',
-    course: 'CS210',
-    subject: 'Operating Systems',
-    university: 'UC Berkeley',
-    professor: 'Prof. Patterson',
-    downloads: 3820,
-    rating: 4.95,
-    ratingCount: 401,
-    verified: true,
-    pages: 72,
-    tags: ['OS', 'memory', 'concurrency'],
-  },
-  {
-    _id: 'n4',
-    title: 'Machine Learning Fundamentals: Neural Networks, Backprop & Loss Functions',
-    description: 'Visual walkthrough of gradient descent, activation functions and CNN architecture diagrams.',
-    course: 'AI102',
-    subject: 'Machine Learning',
-    university: 'Stanford University',
-    professor: 'Prof. Ng',
-    downloads: 5100,
-    rating: 4.92,
-    ratingCount: 512,
-    verified: true,
-    pages: 90,
-    tags: ['ML', 'neural networks', 'AI'],
-  },
-  {
-    _id: 'n5',
-    title: 'Computer Networks: TCP/IP Stack, Routing Protocols & Socket Programming',
-    description: 'Layer-by-layer breakdown of network protocols with coding examples in Python.',
-    course: 'CS305',
-    subject: 'Networks',
-    university: 'MIT',
-    professor: 'Prof. Balakrishnan',
-    downloads: 1820,
-    rating: 4.7,
-    ratingCount: 156,
-    verified: false,
-    pages: 56,
-    tags: ['networking', 'TCP', 'sockets'],
-  },
-  {
-    _id: 'n6',
-    title: 'Linear Algebra for ML: Eigenvalues, SVD & Matrix Decomposition',
-    description: 'MIT OCW-style notes condensed into clear derivations with visual intuition for key concepts.',
-    course: 'MATH201',
-    subject: 'Linear Algebra',
-    university: 'MIT',
-    professor: 'Prof. Strang',
-    downloads: 3100,
-    rating: 4.85,
-    ratingCount: 289,
-    verified: true,
-    pages: 44,
-    tags: ['math', 'linear algebra', 'ML'],
-  },
-];
+import { getStoredNotes, saveStoredNotes, filterNotesForUser } from '../data/notesStore';
+import PdfAnnotationStudio from '../components/PdfAnnotationStudio';
 
 export default function Notes() {
-  const { user } = useAuth();
-  const [notes, setNotes] = useState(defaultNotes);
-  const [search, setSearch] = useState('');
+  const { user, incrementStat, addNotification } = useAuth();
+  const [searchParams] = useSearchParams();
+  const [allNotes, setAllNotes] = useState(getStoredNotes);
+  const [search, setSearch] = useState(() => searchParams.get('search') || '');
+
+  useEffect(() => {
+    const q = searchParams.get('search');
+    if (q !== null) setSearch(q);
+  }, [searchParams]);
   const [activeCourse, setActiveCourse] = useState('all');
-  const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [filterMode, setFilterMode] = useState('all'); // 'all', 'verified', 'pending', 'mine'
   const [showUploadModal, setShowUploadModal] = useState(false);
+  const [editNoteModal, setEditNoteModal] = useState(null); // Note object to edit
+  const [viewAnnotationNote, setViewAnnotationNote] = useState(null); // For student to view teacher's markup
+  const [teacherAnnotateNote, setTeacherAnnotateNote] = useState(null); // For teacher markup studio
   const [toastMessage, setToastMessage] = useState('');
+  const [uploading, setUploading] = useState(false);
 
   // Upload Form
   const [newNote, setNewNote] = useState({
@@ -117,67 +37,363 @@ export default function Notes() {
     pages: 12,
   });
 
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [fileError, setFileError] = useState('');
+  const fileInputRef = useRef(null);
+  const editFileInputRef = useRef(null);
+
+  // Sync with server if online
   useEffect(() => {
     axios
       .get(`${API}/notes`)
       .then((r) => {
-        if (r.data?.notes?.length) setNotes(r.data.notes);
+        if (r.data?.notes?.length) {
+          const serverNotes = r.data.notes;
+          const local = getStoredNotes();
+          const merged = [...serverNotes];
+          local.forEach((ln) => {
+            if (!merged.some((m) => m._id === ln._id || m.title === ln.title)) {
+              merged.push(ln);
+            }
+          });
+          setAllNotes(merged);
+          saveStoredNotes(merged);
+        }
       })
       .catch(() => {});
   }, []);
 
   const showToast = (msg) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(''), 3000);
+    setTimeout(() => setToastMessage(''), 3500);
   };
 
-  const handleDownload = async (id, title) => {
-    try {
-      await axios.post(`${API}/notes/${id}/download`).catch(() => {});
-    } catch (e) {}
+  const handleFileChange = (e, isEdit = false) => {
+    const file = e.target.files[0];
+    if (!file) return;
 
-    setNotes((prev) =>
-      prev.map((n) => (n._id === id ? { ...n, downloads: (n.downloads || 0) + 1 } : n))
-    );
-    showToast(`📥 Downloading "${title}" (PDF)`);
-  };
+    if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
+      setFileError('Please select a valid PDF document (.pdf)');
+      return;
+    }
 
-  const handleUploadSubmit = async (e) => {
-    e.preventDefault();
-    try {
-      const payload = {
-        ...newNote,
-        tags: newNote.tags.split(',').map((t) => t.trim()).filter(Boolean),
-      };
-      const res = await axios.post(`${API}/notes`, payload).catch(() => null);
-      const added = res?.data || {
-        _id: 'n-' + Date.now(),
-        ...payload,
-        university: user?.university || 'Stanford University',
-        downloads: 0,
-        rating: 5.0,
-        ratingCount: 1,
-        verified: user?.role === 'teacher',
-      };
-      setNotes([added, ...notes]);
-      setShowUploadModal(false);
-      showToast(user?.role === 'teacher' ? 'Vault published & verified!' : 'Note submitted for faculty audit!');
-      setNewNote({ title: '', description: '', course: 'CS204', subject: '', professor: '', tags: '', pages: 10 });
-    } catch (err) {
-      showToast('Error uploading note');
+    if (file.size > 25 * 1024 * 1024) {
+      setFileError('File size exceeds 25 MB limit.');
+      return;
+    }
+
+    setFileError('');
+    if (isEdit && editNoteModal) {
+      setEditNoteModal({
+        ...editNoteModal,
+        newFile: file,
+        fileName: file.name,
+        fileSize: (file.size / (1024 * 1024)).toFixed(2) + ' MB',
+      });
+    } else {
+      setSelectedFile(file);
+      if (!newNote.title.trim()) {
+        const cleanName = file.name.replace(/\.pdf$/i, '').replace(/[-_]/g, ' ');
+        setNewNote((prev) => ({ ...prev, title: cleanName }));
+      }
     }
   };
 
+  const handleDownload = async (note) => {
+    try {
+      await axios.post(`${API}/notes/${note._id}/download`).catch(() => {});
+    } catch (e) {}
+
+    const updated = allNotes.map((n) =>
+      n._id === note._id ? { ...n, downloads: (n.downloads || 0) + 1 } : n
+    );
+    setAllNotes(updated);
+    saveStoredNotes(updated);
+
+    if (note.fileUrl && note.fileUrl !== '#') {
+      const targetUrl = note.fileUrl.startsWith('/uploads')
+        ? `http://localhost:5000${note.fileUrl}`
+        : note.fileUrl;
+      const a = document.createElement('a');
+      a.href = targetUrl;
+      a.download = note.fileName || `${note.title}.pdf`;
+      a.target = '_blank';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      showToast(`📥 Downloading "${note.fileName || note.title}" (PDF)`);
+    } else {
+      const sampleContent = `%PDF-1.4\n% UniVibe Campus Vault Study Guide\nTitle: ${note.title}\nCourse: ${note.course} - ${note.subject}\nUniversity: ${note.university}\nVerified: ${note.verified ? 'Yes' : 'Pending Audit'}\n\n[Summary]\n${note.description}\n\nExported securely via UniVibe Collegiate Hub.`;
+      const blob = new Blob([sampleContent], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(note.fileName || note.title).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`📥 Downloaded "${note.title}" (PDF)`);
+    }
+  };
+
+  const handleDeleteNote = async (id, title) => {
+    if (!window.confirm(`Are you sure you want to delete "${title}"?`)) {
+      return;
+    }
+
+    try {
+      await axios.delete(`${API}/notes/${id}`).catch(() => {});
+    } catch (e) {}
+
+    const updated = allNotes.filter((n) => n._id !== id);
+    setAllNotes(updated);
+    saveStoredNotes(updated);
+    incrementStat('notesUploaded', -1);
+    showToast(`🗑️ Note "${title}" removed from Vault.`);
+  };
+
+  // Upload new study guide
+  const handleUploadSubmit = async (e) => {
+    e.preventDefault();
+    if (!selectedFile) {
+      setFileError('Please attach a PDF file for your study guide.');
+      return;
+    }
+
+    setUploading(true);
+
+    try {
+      let createdNote = null;
+      let fileUrl = '';
+      const fileName = selectedFile.name;
+      const fileSize = (selectedFile.size / (1024 * 1024)).toFixed(2) + ' MB';
+
+      try {
+        const formData = new FormData();
+        formData.append('file', selectedFile);
+        formData.append('title', newNote.title);
+        formData.append('description', newNote.description);
+        formData.append('course', newNote.course);
+        formData.append('subject', newNote.subject);
+        formData.append('professor', newNote.professor);
+        formData.append('pages', newNote.pages);
+        formData.append('tags', newNote.tags);
+        formData.append('university', user?.university || 'Stanford University');
+
+        const res = await axios.post(`${API}/notes`, formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        if (res?.data?._id) {
+          createdNote = res.data;
+        }
+      } catch (uploadErr) {
+        fileUrl = URL.createObjectURL(selectedFile);
+      }
+
+      const isTeacher = user?.role === 'teacher';
+
+      if (!createdNote) {
+        createdNote = {
+          _id: 'n-' + Date.now(),
+          title: newNote.title,
+          description: newNote.description,
+          course: newNote.course,
+          subject: newNote.subject,
+          professor: newNote.professor,
+          pages: Number(newNote.pages) || 12,
+          tags: newNote.tags.split(',').map((t) => t.trim()).filter(Boolean),
+          university: user?.university || 'Stanford University',
+          downloads: 0,
+          rating: 5.0,
+          ratingCount: 1,
+          verified: isTeacher,
+          status: isTeacher ? 'approved' : 'pending',
+          author: {
+            _id: user?._id || 'user-curr',
+            name: user?.name || (isTeacher ? 'Prof. Faculty Member' : 'Campus Scholar'),
+            role: user?.role || 'student',
+            university: user?.university || 'Savitribai Phule Pune University (SPPU)',
+          },
+          fileUrl: fileUrl || '#',
+          fileName,
+          fileSize,
+          isUserUploaded: true,
+          createdAt: new Date().toISOString(),
+        };
+      }
+
+      const updated = [createdNote, ...allNotes];
+      setAllNotes(updated);
+      saveStoredNotes(updated);
+
+      incrementStat('notesUploaded', 1);
+      incrementStat('xp', 20);
+
+      setShowUploadModal(false);
+      showToast(
+        isTeacher
+          ? 'Vault PDF published & faculty verified!'
+          : 'PDF Study Guide submitted! Visible to you & faculty for audit (+20 XP).'
+      );
+
+      setNewNote({ title: '', description: '', course: 'CS204', subject: '', professor: '', tags: '', pages: 12 });
+      setSelectedFile(null);
+      setFileError('');
+    } catch (err) {
+      showToast('Error uploading note.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  // Student resubmit or Teacher edit note
+  const handleEditSubmit = async (e) => {
+    e.preventDefault();
+    if (!editNoteModal) return;
+
+    const isTeacher = user?.role === 'teacher';
+    const isResubmit = !isTeacher && editNoteModal.status === 'rejected';
+
+    try {
+      const updatedList = allNotes.map((n) => {
+        if (n._id === editNoteModal._id) {
+          return {
+            ...n,
+            title: editNoteModal.title,
+            course: editNoteModal.course,
+            subject: editNoteModal.subject,
+            professor: editNoteModal.professor,
+            description: editNoteModal.description,
+            pages: Number(editNoteModal.pages) || n.pages,
+            tags: typeof editNoteModal.tags === 'string'
+              ? editNoteModal.tags.split(',').map((t) => t.trim()).filter(Boolean)
+              : editNoteModal.tags,
+            fileName: editNoteModal.fileName || n.fileName,
+            fileSize: editNoteModal.fileSize || n.fileSize,
+            fileUrl: editNoteModal.newFile ? URL.createObjectURL(editNoteModal.newFile) : n.fileUrl,
+            status: isResubmit ? 'pending' : n.status,
+            verified: isResubmit ? false : n.verified,
+            reviewFeedback: isResubmit ? '' : n.reviewFeedback,
+          };
+        }
+        return n;
+      });
+
+      setAllNotes(updatedList);
+      saveStoredNotes(updatedList);
+
+      // Async backend call
+      axios.put(`${API}/notes/${editNoteModal._id}`, {
+        title: editNoteModal.title,
+        course: editNoteModal.course,
+        subject: editNoteModal.subject,
+        professor: editNoteModal.professor,
+        description: editNoteModal.description,
+        pages: editNoteModal.pages,
+        tags: editNoteModal.tags,
+        resubmit: isResubmit,
+      }).catch(() => {});
+
+      if (isResubmit) {
+        showToast('📝 Note updated & resubmitted for faculty audit!');
+      } else {
+        showToast('✨ Note updated successfully!');
+      }
+
+      setEditNoteModal(null);
+    } catch (err) {
+      showToast('Error updating note.');
+    }
+  };
+
+  // Faculty Verify from notes page
+  const handleVerifyNote = (id, title) => {
+    const updated = allNotes.map((n) => {
+      if (n._id === id) {
+        return { ...n, verified: true, status: 'approved', reviewFeedback: '' };
+      }
+      return n;
+    });
+    setAllNotes(updated);
+    saveStoredNotes(updated);
+    axios.post(`${API}/notes/${id}/verify`).catch(() => {});
+    addNotification({
+      type: 'note',
+      title: 'Note Verified by Faculty! 🎓',
+      message: `Your study guide "${title}" has been verified and published to the public vault.`,
+      link: '/notes',
+    });
+    if (teacherAnnotateNote && teacherAnnotateNote._id === id) {
+      setTeacherAnnotateNote(null);
+    }
+    showToast(`✅ "${title}" verified & granted faculty seal!`);
+  };
+
+  // Faculty Save Revision with PDF Markup
+  const handleTeacherSaveRevision = async ({ reason, annotations, annotatedPreview }) => {
+    if (!teacherAnnotateNote) return;
+
+    const id = teacherAnnotateNote._id;
+    const title = teacherAnnotateNote.title;
+    const feedbackText = reason.trim() || 'Please correct the circled mistakes and resubmit.';
+
+    const updated = allNotes.map((item) =>
+      item._id === id
+        ? {
+            ...item,
+            verified: false,
+            status: 'rejected',
+            reviewFeedback: feedbackText,
+            annotations: annotations || [],
+            annotatedPreview: annotatedPreview || '',
+          }
+        : item
+    );
+
+    setAllNotes(updated);
+    saveStoredNotes(updated);
+
+    try {
+      await axios.post(`${API}/notes/${id}/reject`, {
+        reason: feedbackText,
+        annotations,
+        annotatedPreview,
+      }).catch(() => {});
+    } catch (e) {}
+
+    addNotification({
+      type: 'warning',
+      title: 'Faculty PDF Markup Attached ⚠️',
+      message: `Faculty marked corrections on "${title}": "${feedbackText}". Circles and underlines have been added. Please check and resubmit.`,
+      link: '/notes',
+    });
+
+    showToast(`⚠️ Revision with markup dispatched to student for "${title}".`);
+    setTeacherAnnotateNote(null);
+  };
+
+  // Filter notes for the current user
+  const visibleNotes = filterNotesForUser(allNotes, user);
+
   const courses = ['all', 'CS204', 'CS301', 'CS210', 'AI102', 'MATH201'];
 
-  const filtered = notes.filter((n) => {
+  const filtered = visibleNotes.filter((n) => {
     const matchesSearch =
       n.title.toLowerCase().includes(search.toLowerCase()) ||
       n.subject?.toLowerCase().includes(search.toLowerCase()) ||
       n.professor?.toLowerCase().includes(search.toLowerCase());
     const matchesCourse = activeCourse === 'all' || n.course === activeCourse;
-    const matchesVerified = !verifiedOnly || n.verified;
-    return matchesSearch && matchesCourse && matchesVerified;
+
+    let matchesMode = true;
+    if (filterMode === 'verified') matchesMode = n.verified;
+    if (filterMode === 'pending') matchesMode = !n.verified;
+    if (filterMode === 'mine') {
+      const uid = String(user?._id || '');
+      matchesMode = String(n.author?._id || n.author || '') === uid || n.isUserUploaded;
+    }
+
+    return matchesSearch && matchesCourse && matchesMode;
   });
 
   return (
@@ -200,7 +416,7 @@ export default function Notes() {
                   </h1>
                 </div>
                 <p style={{ fontSize: '0.875rem', color: '#6B7280' }}>
-                  Peer-reviewed lecture recaps, problem set cheatsheets, and professor-endorsed exams.
+                  Peer-reviewed lecture recaps, PDF guides, and professor-endorsed exams.
                 </p>
               </div>
 
@@ -210,8 +426,8 @@ export default function Notes() {
                   className="btn btn-primary btn-press"
                   style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}
                 >
-                  <span className="material-symbols-outlined" style={{ fontSize: 18 }}>add</span>
-                  <span>Upload Study Guide</span>
+                  <span className="material-symbols-outlined" style={{ fontSize: 18 }}>upload_file</span>
+                  <span>Upload PDF Study Guide</span>
                 </button>
               </div>
             </div>
@@ -241,110 +457,276 @@ export default function Notes() {
                 ))}
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8125rem', fontWeight: 600, color: '#111827', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={verifiedOnly}
-                    onChange={(e) => setVerifiedOnly(e.target.checked)}
-                    style={{ borderRadius: 4 }}
-                  />
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <span className="material-symbols-outlined" style={{ fontSize: 16, color: '#16A34A' }}>verified</span>
-                    TA / Faculty Verified Only
-                  </span>
-                </label>
+              {/* Status Filter Tabs */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                {[
+                  { id: 'all', label: 'All Visible' },
+                  { id: 'verified', label: 'Verified Only' },
+                  { id: 'pending', label: user?.role === 'teacher' ? 'Audit Queue' : 'My Pending Audits' },
+                  { id: 'mine', label: 'My Uploads' },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    onClick={() => setFilterMode(f.id)}
+                    style={{
+                      padding: '0.375rem 0.75rem',
+                      borderRadius: '0.5rem',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      border: '1px solid',
+                      backgroundColor: filterMode === f.id ? '#16A34A' : '#F9FAFB',
+                      color: filterMode === f.id ? '#FFFFFF' : '#4B5563',
+                      borderColor: filterMode === f.id ? '#16A34A' : '#E5E7EB',
+                    }}
+                  >
+                    {f.label}
+                  </button>
+                ))}
               </div>
             </div>
 
             {/* Notes Grid */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '1.25rem' }}>
-              {filtered.map((note) => (
-                <div
-                  key={note._id}
-                  className="card hover-lift anim-fade-in-up"
-                  style={{
-                    padding: '1.5rem',
-                    backgroundColor: '#FFFFFF',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                  }}
-                >
-                  <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                      <span className="badge badge-gray" style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                        {note.course} • {note.subject}
-                      </span>
-                      {note.verified ? (
-                        <span className="badge badge-green">
-                          <span className="material-symbols-outlined" style={{ fontSize: 12 }}>verified</span>
-                          Verified Seal
-                        </span>
-                      ) : (
-                        <span className="badge badge-amber">Under TA Audit</span>
-                      )}
-                    </div>
-
-                    <h3 style={{ fontSize: '1.0625rem', fontWeight: 700, color: '#111827', lineHeight: 1.4, marginBottom: '0.5rem' }}>
-                      {note.title}
-                    </h3>
-                    <p style={{ fontSize: '0.8125rem', color: '#6B7280', lineHeight: 1.5, marginBottom: '1rem' }}>
-                      {note.description}
-                    </p>
-
-                    <div style={{ fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.75rem' }}>
-                      {note.university} • {note.professor || 'Course Staff'} • {note.pages || 32} pages
-                    </div>
-
-                    {note.tags && note.tags.length > 0 && (
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.375rem', marginBottom: '1rem' }}>
-                        {note.tags.map((t) => (
-                          <span key={t} style={{ fontSize: '0.6875rem', color: '#6B7280', backgroundColor: '#F3F4F6', padding: '2px 6px', borderRadius: 4 }}>
-                            #{t}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div style={{ borderTop: '1px solid #F3F4F6', paddingTop: '1rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <div style={{ display: 'flex', gap: '0.875rem', fontSize: '0.75rem', color: '#6B7280' }}>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
-                        <span className="material-symbols-outlined" style={{ fontSize: 16 }}>download</span>
-                        {note.downloads?.toLocaleString() || 0}
-                      </span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 3, color: '#D97706', fontWeight: 600 }}>
-                        <span className="material-symbols-outlined" style={{ fontSize: 16 }}>star</span>
-                        {note.rating || 4.9} ({note.ratingCount || 120})
-                      </span>
-                    </div>
-
-                    <button
-                      onClick={() => handleDownload(note._id, note.title)}
-                      className="btn btn-primary btn-press"
-                      style={{ height: 34, fontSize: '0.8125rem', padding: '0 0.875rem' }}
-                    >
-                      <span className="material-symbols-outlined" style={{ fontSize: 16 }}>download</span>
-                      Download
-                    </button>
-                  </div>
+              {filtered.length === 0 ? (
+                <div className="card" style={{ gridColumn: '1 / -1', padding: '3.5rem', backgroundColor: '#FFFFFF', textAlign: 'center' }}>
+                  <span className="material-symbols-outlined" style={{ fontSize: 48, color: '#9CA3AF', marginBottom: '0.5rem' }}>
+                    menu_book
+                  </span>
+                  <h3 style={{ fontSize: '1.125rem', fontWeight: 700, color: '#111827' }}>No study guides found</h3>
+                  <p style={{ fontSize: '0.8125rem', color: '#6B7280' }}>Try adjusting your search filters or upload a new PDF guide!</p>
                 </div>
-              ))}
+              ) : (
+                filtered.map((note) => {
+                  const uid = String(user?._id || '');
+                  const isAuthor = String(note.author?._id || note.author || '') === uid || note.isUserUploaded;
+                  const isTeacher = user?.role === 'teacher';
+                  const isRejected = note.status === 'rejected';
+                  const isPending = !note.verified && note.status !== 'rejected';
+
+                  return (
+                    <div
+                      key={note._id}
+                      className="card hover-lift anim-fade-in-up"
+                      style={{
+                        padding: '1.5rem',
+                        backgroundColor: '#FFFFFF',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        border: isRejected ? '2px solid #F59E0B' : isPending ? '2px dashed #93C5FD' : '1px solid #E5E7EB',
+                      }}
+                    >
+                      <div>
+                        {/* Status Badges & Delete */}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: 4 }}>
+                          <span className="badge badge-gray" style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                            {note.course} • {note.subject}
+                          </span>
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
+                            {note.verified ? (
+                              <span className="badge badge-green">
+                                <span className="material-symbols-outlined" style={{ fontSize: 12 }}>verified</span>
+                                Verified Seal
+                              </span>
+                            ) : isRejected ? (
+                              <span className="badge badge-amber" style={{ backgroundColor: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A' }}>
+                                ⚠️ Revision Requested
+                              </span>
+                            ) : (
+                              <span className="badge badge-blue" style={{ backgroundColor: '#EFF6FF', color: '#2563EB', border: '1px solid #BFDBFE' }}>
+                                ⏳ Under Faculty Audit
+                              </span>
+                            )}
+
+                            {(isAuthor || isTeacher) && (
+                              <button
+                                onClick={() => handleDeleteNote(note._id, note.title)}
+                                title="Delete note"
+                                style={{
+                                  border: 'none',
+                                  background: 'transparent',
+                                  color: '#EF4444',
+                                  cursor: 'pointer',
+                                  padding: '2px',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  borderRadius: '4px',
+                                }}
+                              >
+                                <span className="material-symbols-outlined" style={{ fontSize: 18 }}>delete</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Title */}
+                        <h3 style={{ fontSize: '1.0625rem', fontWeight: 700, color: '#111827', lineHeight: 1.4, marginBottom: '0.5rem' }}>
+                          {note.title}
+                        </h3>
+
+                        {/* Description */}
+                        <p style={{ fontSize: '0.8125rem', color: '#6B7280', lineHeight: 1.5, marginBottom: '0.75rem' }}>
+                          {note.description}
+                        </p>
+
+                        {/* Review Feedback Alert & PDF Markup if Rejected */}
+                        {isRejected && (
+                          <div style={{ padding: '0.75rem 1rem', borderRadius: '0.5rem', backgroundColor: '#FFFBEB', border: '1px solid #FDE68A', marginBottom: '0.75rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', color: '#B45309', fontWeight: 700, fontSize: '0.75rem', marginBottom: 3 }}>
+                              <span className="material-symbols-outlined" style={{ fontSize: 16 }}>draw</span>
+                              Faculty Revision Notice & PDF Markup:
+                            </div>
+                            <div style={{ fontSize: '0.8125rem', color: '#92400E', lineHeight: 1.4, marginBottom: '0.5rem' }}>
+                              &ldquo;{note.reviewFeedback || 'Please address the highlighted mistakes and resubmit your revised study guide.'}&rdquo;
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setViewAnnotationNote(note)}
+                              className="btn btn-secondary btn-press"
+                              style={{
+                                fontSize: '0.75rem',
+                                padding: '0.35rem 0.75rem',
+                                backgroundColor: '#FFFFFF',
+                                borderColor: '#F59E0B',
+                                color: '#B45309',
+                                fontWeight: 700,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.375rem',
+                              }}
+                            >
+                              <span className="material-symbols-outlined" style={{ fontSize: 16 }}>visibility</span>
+                              View Faculty PDF Markup & Corrections {note.annotations?.length ? `(${note.annotations.length} items)` : ''}
+                            </button>
+                          </div>
+                        )}
+
+                        {/* PDF Attachment Badge */}
+                        <div
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.375rem',
+                            padding: '0.25rem 0.625rem',
+                            borderRadius: '0.375rem',
+                            backgroundColor: '#FEE2E2',
+                            color: '#DC2626',
+                            fontSize: '0.6875rem',
+                            fontWeight: 700,
+                            marginBottom: '0.75rem',
+                          }}
+                        >
+                          <span className="material-symbols-outlined" style={{ fontSize: 14 }}>picture_as_pdf</span>
+                          <span>{note.fileName || 'Course_Notes.pdf'}</span>
+                          {note.fileSize && <span style={{ color: '#991B1B' }}>({note.fileSize})</span>}
+                        </div>
+
+                        <div style={{ fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.75rem' }}>
+                          {note.university} • {note.professor || 'Course Staff'} • {note.pages || 12} pages
+                          {note.author?.name && (
+                            <span> • By <strong style={{ color: '#111827' }}>{note.author.name}</strong></span>
+                          )}
+                        </div>
+
+                        {note.tags && note.tags.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.375rem', marginBottom: '1rem' }}>
+                            {note.tags.map((t) => (
+                              <span key={t} style={{ fontSize: '0.6875rem', color: '#6B7280', backgroundColor: '#F3F4F6', padding: '2px 6px', borderRadius: 4 }}>
+                                #{t}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Card Footer Actions */}
+                      <div style={{ borderTop: '1px solid #F3F4F6', paddingTop: '1rem', display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
+                        
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <div style={{ display: 'flex', gap: '0.875rem', fontSize: '0.75rem', color: '#6B7280' }}>
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                              <span className="material-symbols-outlined" style={{ fontSize: 16 }}>download</span>
+                              {note.downloads?.toLocaleString() || 0}
+                            </span>
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 3, color: '#D97706', fontWeight: 600 }}>
+                              <span className="material-symbols-outlined" style={{ fontSize: 16 }}>star</span>
+                              {note.rating || 4.9} ({note.ratingCount || 120})
+                            </span>
+                          </div>
+
+                          <button
+                            onClick={() => handleDownload(note)}
+                            className="btn btn-primary btn-press"
+                            style={{ height: 32, fontSize: '0.75rem', padding: '0 0.75rem' }}
+                          >
+                            <span className="material-symbols-outlined" style={{ fontSize: 15 }}>download</span>
+                            Download PDF
+                          </button>
+                        </div>
+
+                        {/* Student Edit / Resubmit button if rejected or pending */}
+                        {isAuthor && (
+                          <div style={{ display: 'flex', gap: '0.5rem', marginTop: 2 }}>
+                            <button
+                              onClick={() =>
+                                setEditNoteModal({
+                                  ...note,
+                                  tags: Array.isArray(note.tags) ? note.tags.join(', ') : note.tags,
+                                })
+                              }
+                              className="btn btn-secondary btn-press"
+                              style={{ width: '100%', height: 30, fontSize: '0.75rem', padding: '0 0.5rem' }}
+                            >
+                              <span className="material-symbols-outlined" style={{ fontSize: 15 }}>edit</span>
+                              {isRejected ? 'Edit & Resubmit Note' : 'Edit Study Guide'}
+                            </button>
+                          </div>
+                        )}
+
+                        {/* Faculty Review Actions if Teacher (Notice: Old metadata Edit button removed!) */}
+                        {isTeacher && !note.verified && (
+                          <div style={{ display: 'flex', gap: '0.5rem', marginTop: 2 }}>
+                            <button
+                              onClick={() => setTeacherAnnotateNote(note)}
+                              className="btn btn-secondary btn-press"
+                              style={{ flex: 1.5, height: 32, fontSize: '0.75rem', borderColor: '#FCA5A5', color: '#DC2626', fontWeight: 700 }}
+                              title="Open fully-fledged PDF view and mark mistakes with circles, squares, underlines"
+                            >
+                              <span className="material-symbols-outlined" style={{ fontSize: 15 }}>draw</span>
+                              Audit & Markup PDF
+                            </button>
+                            <button
+                              onClick={() => handleVerifyNote(note._id, note.title)}
+                              className="btn btn-primary btn-press"
+                              style={{ flex: 1, height: 32, fontSize: '0.75rem', backgroundColor: '#15803D' }}
+                            >
+                              <span className="material-symbols-outlined" style={{ fontSize: 15 }}>verified</span>
+                              Approve
+                            </button>
+                          </div>
+                        )}
+
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
 
           </div>
         </main>
       </div>
 
-      {/* Upload Modal */}
+      {/* Upload Modal with PDF Attachment */}
       {showUploadModal && (
-        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(4px)', zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
-          <div className="card anim-fade-in-up" style={{ width: '100%', maxWidth: 520, padding: '2rem', backgroundColor: '#FFFFFF' }}>
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(4px)', zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+          <div className="card anim-fade-in-up" style={{ width: '100%', maxWidth: 540, maxHeight: '90vh', overflowY: 'auto', padding: '2rem', backgroundColor: '#FFFFFF' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <span className="material-symbols-outlined" style={{ color: '#16A34A', fontSize: 24 }}>upload_file</span>
-                <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Upload Course Study Guide</h3>
+                <span className="material-symbols-outlined" style={{ color: '#16A34A', fontSize: 26 }}>upload_file</span>
+                <h3 style={{ fontSize: '1.25rem', fontWeight: 800 }}>Upload PDF Study Guide</h3>
               </div>
               <button onClick={() => setShowUploadModal(false)}>
                 <span className="material-symbols-outlined">close</span>
@@ -352,8 +734,72 @@ export default function Notes() {
             </div>
 
             <form onSubmit={handleUploadSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
+              
+              {/* PDF File Input Drop Area */}
               <div>
-                <label className="form-label">Note Title</label>
+                <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>PDF Document File *</span>
+                  <span style={{ fontSize: '0.6875rem', color: '#6B7280' }}>Max 25 MB</span>
+                </label>
+                
+                <input
+                  type="file"
+                  ref={fileInputRef}
+                  accept=".pdf,application/pdf"
+                  onChange={(e) => handleFileChange(e, false)}
+                  style={{ display: 'none' }}
+                />
+
+                <div
+                  onClick={() => fileInputRef.current?.click()}
+                  style={{
+                    border: selectedFile ? '2px solid #16A34A' : '2px dashed #D1D5DB',
+                    borderRadius: '0.75rem',
+                    padding: '1.25rem',
+                    textAlign: 'center',
+                    backgroundColor: selectedFile ? '#F0FDF4' : '#F9FAFB',
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease',
+                  }}
+                >
+                  {selectedFile ? (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.75rem' }}>
+                      <div style={{ width: 42, height: 42, borderRadius: '0.5rem', backgroundColor: '#DC2626', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <span className="material-symbols-outlined" style={{ fontSize: 24 }}>picture_as_pdf</span>
+                      </div>
+                      <div style={{ textAlign: 'left' }}>
+                        <div style={{ fontSize: '0.875rem', fontWeight: 700, color: '#111827', wordBreak: 'break-all' }}>
+                          {selectedFile.name}
+                        </div>
+                        <div style={{ fontSize: '0.75rem', color: '#16A34A', fontWeight: 600 }}>
+                          {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB • Ready to Upload (Click to change)
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <span className="material-symbols-outlined" style={{ fontSize: 36, color: '#9CA3AF', marginBottom: 4 }}>
+                        cloud_upload
+                      </span>
+                      <p style={{ fontSize: '0.875rem', fontWeight: 600, color: '#374151', margin: 0 }}>
+                        Click to browse and choose your PDF file
+                      </p>
+                      <p style={{ fontSize: '0.75rem', color: '#9CA3AF', marginTop: 2 }}>
+                        Supports lecture notes, cheatsheets, and exam recaps (.pdf)
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {fileError && (
+                  <p style={{ color: '#DC2626', fontSize: '0.75rem', marginTop: 4, fontWeight: 500 }}>
+                    {fileError}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="form-label">Note Title *</label>
                 <input
                   type="text"
                   required
@@ -366,7 +812,7 @@ export default function Notes() {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                 <div>
-                  <label className="form-label">Course Code</label>
+                  <label className="form-label">Course Code *</label>
                   <input
                     type="text"
                     required
@@ -377,7 +823,7 @@ export default function Notes() {
                   />
                 </div>
                 <div>
-                  <label className="form-label">Subject</label>
+                  <label className="form-label">Subject *</label>
                   <input
                     type="text"
                     required
@@ -403,7 +849,7 @@ export default function Notes() {
               <div>
                 <label className="form-label">Description / Topics Covered</label>
                 <textarea
-                  rows="3"
+                  rows="2"
                   placeholder="Annotated proofs, DAG cycle detection, and past exam recaps."
                   value={newNote.description}
                   onChange={(e) => setNewNote({ ...newNote, description: e.target.value })}
@@ -427,6 +873,7 @@ export default function Notes() {
                   <label className="form-label">Page Count</label>
                   <input
                     type="number"
+                    min="1"
                     value={newNote.pages}
                     onChange={(e) => setNewNote({ ...newNote, pages: Number(e.target.value) })}
                     className="form-input"
@@ -435,16 +882,190 @@ export default function Notes() {
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
-                <button type="button" onClick={() => setShowUploadModal(false)} className="btn btn-secondary">
+                <button
+                  type="button"
+                  onClick={() => setShowUploadModal(false)}
+                  className="btn btn-secondary"
+                  disabled={uploading}
+                >
                   Cancel
                 </button>
-                <button type="submit" className="btn btn-primary">
-                  Publish to Vault
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={uploading}
+                >
+                  {uploading ? 'Uploading PDF...' : 'Publish PDF to Vault'}
                 </button>
               </div>
             </form>
           </div>
         </div>
+      )}
+
+      {/* Edit / Resubmit Note Modal */}
+      {editNoteModal && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(4px)', zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+          <div className="card anim-fade-in-up" style={{ width: '100%', maxWidth: 540, maxHeight: '90vh', overflowY: 'auto', padding: '2rem', backgroundColor: '#FFFFFF' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <span className="material-symbols-outlined" style={{ color: '#2563EB', fontSize: 26 }}>edit_document</span>
+                <h3 style={{ fontSize: '1.25rem', fontWeight: 800 }}>
+                  Edit & Resubmit Study Guide
+                </h3>
+              </div>
+              <button onClick={() => setEditNoteModal(null)}>
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </div>
+
+            {editNoteModal.status === 'rejected' && editNoteModal.reviewFeedback && (
+              <div style={{ padding: '0.75rem', borderRadius: '0.5rem', backgroundColor: '#FEF3C7', border: '1px solid #FDE68A', marginBottom: '1rem', fontSize: '0.75rem', color: '#B45309' }}>
+                <strong>Revision Feedback from Faculty:</strong> {editNoteModal.reviewFeedback}
+              </div>
+            )}
+
+            <form onSubmit={handleEditSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
+              <div>
+                <label className="form-label">Note Title</label>
+                <input
+                  type="text"
+                  required
+                  value={editNoteModal.title}
+                  onChange={(e) => setEditNoteModal({ ...editNoteModal, title: e.target.value })}
+                  className="form-input"
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                <div>
+                  <label className="form-label">Course Code</label>
+                  <input
+                    type="text"
+                    required
+                    value={editNoteModal.course}
+                    onChange={(e) => setEditNoteModal({ ...editNoteModal, course: e.target.value })}
+                    className="form-input"
+                  />
+                </div>
+                <div>
+                  <label className="form-label">Subject</label>
+                  <input
+                    type="text"
+                    required
+                    value={editNoteModal.subject}
+                    onChange={(e) => setEditNoteModal({ ...editNoteModal, subject: e.target.value })}
+                    className="form-input"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="form-label">Course Professor</label>
+                <input
+                  type="text"
+                  value={editNoteModal.professor || ''}
+                  onChange={(e) => setEditNoteModal({ ...editNoteModal, professor: e.target.value })}
+                  className="form-input"
+                />
+              </div>
+
+              <div>
+                <label className="form-label">Description / Abstract</label>
+                <textarea
+                  rows="3"
+                  value={editNoteModal.description || ''}
+                  onChange={(e) => setEditNoteModal({ ...editNoteModal, description: e.target.value })}
+                  className="form-input"
+                  style={{ resize: 'vertical' }}
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.75rem' }}>
+                <div>
+                  <label className="form-label">Tags (comma separated)</label>
+                  <input
+                    type="text"
+                    value={editNoteModal.tags || ''}
+                    onChange={(e) => setEditNoteModal({ ...editNoteModal, tags: e.target.value })}
+                    className="form-input"
+                  />
+                </div>
+                <div>
+                  <label className="form-label">Page Count</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={editNoteModal.pages || 1}
+                    onChange={(e) => setEditNoteModal({ ...editNoteModal, pages: e.target.value })}
+                    className="form-input"
+                  />
+                </div>
+              </div>
+
+              {/* Replace PDF option */}
+              <div>
+                <label className="form-label">PDF File Document</label>
+                <input
+                  type="file"
+                  ref={editFileInputRef}
+                  accept=".pdf,application/pdf"
+                  onChange={(e) => handleFileChange(e, true)}
+                  style={{ display: 'none' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => editFileInputRef.current?.click()}
+                  className="btn btn-secondary"
+                  style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: '0.8125rem' }}
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: 18, color: '#DC2626' }}>picture_as_pdf</span>
+                  <span>{editNoteModal.fileName || 'Replace PDF File (Optional)'}</span>
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
+                <button
+                  type="button"
+                  onClick={() => setEditNoteModal(null)}
+                  className="btn btn-secondary"
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Update & Resubmit for Audit
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Student View Faculty PDF Annotations Modal */}
+      {viewAnnotationNote && (
+        <PdfAnnotationStudio
+          note={viewAnnotationNote}
+          onClose={() => setViewAnnotationNote(null)}
+          readOnly={true}
+          onOpenResubmit={(n) => {
+            setViewAnnotationNote(null);
+            setEditNoteModal({
+              ...n,
+              tags: Array.isArray(n.tags) ? n.tags.join(', ') : n.tags,
+            });
+          }}
+        />
+      )}
+
+      {/* Teacher PDF Markup & Review Studio Modal */}
+      {teacherAnnotateNote && (
+        <PdfAnnotationStudio
+          note={teacherAnnotateNote}
+          onClose={() => setTeacherAnnotateNote(null)}
+          onSaveRevision={handleTeacherSaveRevision}
+          onApprove={(n) => handleVerifyNote(n._id, n.title)}
+          readOnly={false}
+        />
       )}
 
       {/* Toast */}

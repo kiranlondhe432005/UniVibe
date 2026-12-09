@@ -47,8 +47,17 @@ const defaultMemes = [
 ];
 
 export default function MemeZone() {
-  const { user } = useAuth();
-  const [memes, setMemes] = useState(defaultMemes);
+  const { user, incrementStat } = useAuth();
+  const [memes, setMemes] = useState(() => {
+    const saved = localStorage.getItem('uvCampusMemes');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch (e) {}
+    }
+    return defaultMemes;
+  });
   const [category, setCategory] = useState('trending');
   const [showPostModal, setShowPostModal] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
@@ -94,7 +103,7 @@ export default function MemeZone() {
     e.preventDefault();
     const memeItem = {
       _id: 'm-' + Date.now(),
-      author: { name: user?.name || 'Aarav Sharma', university: user?.university || 'Stanford', dept: user?.department || 'CS' },
+      author: { name: user?.name || 'Campus Scholar', university: user?.university || 'SPPU', dept: user?.department || 'Computer Engineering' },
       timeAgo: 'Just now',
       caption: newCaption,
       imageUrl: newImageUrl || 'https://lh3.googleusercontent.com/aida/AEtjO1UTCgIFqNjUPC1docnuj9q6xzq_Lv7nexjV6DvTwSAZvfsKPEPQZf7GdL7fOsnTOf7jIBuUlRm7-rZ7Z1tD5602RRkATweR592FJEkjd9cLP9Pe1-cCzPLfnrX4v820eJIPRyKUGUlVX54d3fQLwFtgcgQrGvuuLRlFrSebNa4LNlQOUABSOPZwhSMJDLz7NweFjPVl3biMe64UZ8zF250ayDwieWfoyhyhQ-kfegNOnqRhvIZoQZ2Snlc',
@@ -106,9 +115,21 @@ export default function MemeZone() {
       isBookmarked: false,
     };
 
-    setMemes([memeItem, ...memes]);
+    try {
+      await axios.post(`${API}/memes`, {
+        imageUrl: memeItem.imageUrl,
+        caption: memeItem.caption,
+        tags: memeItem.tags,
+      }).catch(() => {});
+    } catch (e) {}
+
+    const updatedMemes = [memeItem, ...memes];
+    setMemes(updatedMemes);
+    localStorage.setItem('uvCampusMemes', JSON.stringify(updatedMemes));
+    incrementStat('memesCount', 1);
+    incrementStat('xp', 10);
     setShowPostModal(false);
-    showToast('🚀 Meme published to campus feed!');
+    showToast('🚀 Meme published to campus feed (+10 XP)!');
     setNewCaption('');
     setNewImageUrl('');
   };
@@ -256,20 +277,33 @@ export default function MemeZone() {
                         <button
                           onClick={() => handleLike(m._id)}
                           className="btn-press"
+                          aria-label={m.isLiked ? 'Unlike meme' : 'Like meme'}
                           style={{
                             display: 'flex',
                             alignItems: 'center',
                             gap: '0.375rem',
                             padding: '0.375rem 0.875rem',
                             borderRadius: 9999,
-                            backgroundColor: m.isLiked ? '#111827' : '#F3F4F6',
-                            color: m.isLiked ? '#FFFFFF' : '#111827',
+                            border: '1px solid',
+                            borderColor: m.isLiked ? '#FCA5A5' : '#E5E7EB',
+                            backgroundColor: m.isLiked ? '#FEF2F2' : '#F3F4F6',
+                            color: m.isLiked ? '#DC2626' : '#111827',
                             fontSize: '0.8125rem',
                             fontWeight: 600,
                             cursor: 'pointer',
+                            transition: 'all 0.15s',
                           }}
                         >
-                          <span className="material-symbols-outlined" style={{ fontSize: 16 }}>arrow_upward</span>
+                          <span
+                            className="material-symbols-outlined"
+                            style={{
+                              fontSize: 17,
+                              color: '#EF4444',
+                              fontVariationSettings: m.isLiked ? "'FILL' 1" : "'FILL' 0",
+                            }}
+                          >
+                            favorite
+                          </span>
                           <span>{m.likesCount.toLocaleString()}</span>
                         </button>
 
@@ -336,7 +370,7 @@ export default function MemeZone() {
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: '#6B7280' }}>
                     <span>Selected by Campus Vote</span>
-                    <strong style={{ color: '#111827' }}>Creator: @aarav_cs</strong>
+                    <strong style={{ color: '#111827' }}>Creator: @campus_creator</strong>
                   </div>
                 </div>
 

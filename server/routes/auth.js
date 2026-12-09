@@ -1,20 +1,162 @@
 const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
 const User = require('../models/User');
-const { protect } = require('../middleware/auth');
+const { authentication } = require('../middleware/auth');
+const {
+  findFallbackByEmail,
+  createFallbackUser,
+  verifyFallbackPassword,
+} = require('../utils/fallbackUsers');
 
-const generateToken = (id) => jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '7d' });
+const JWT_EXPIRY = process.env.JWT_EXPIRES_IN || '30d'; // 1 month expiry
+
+const generateToken = (id) =>
+  jwt.sign({ id: String(id) }, process.env.JWT_SECRET || 'univibe_super_secret_jwt_key_2025', {
+    expiresIn: JWT_EXPIRY,
+  });
+
+const formatUserResponse = (user) => ({
+  _id: user._id,
+  name: user.name,
+  email: user.email,
+  role: user.role,
+  username: user.username || (user.name || 'scholar').toLowerCase().replace(/\s+/g, '_'),
+  university: user.university || 'Savitribai Phule Pune University (SPPU), Pune',
+  school: user.school || (user.role === 'teacher' ? 'Faculty of Computer Engineering' : 'Department of Computer Engineering'),
+  department: user.department || 'Computer Engineering',
+  year: user.year || (user.role === 'teacher' ? 'Faculty Lead' : 'Junior (6th Sem)'),
+  classYear: user.classYear || (user.role === 'teacher' ? 'Faculty Lead' : 'Class of 2026'),
+  designation: user.designation || (user.role === 'teacher' ? 'Academic Auditor & Faculty' : 'Student'),
+  semester: user.semester || '',
+  gradYear: user.gradYear || '',
+  experience: user.experience || '',
+  phone: user.phone || '',
+  dob: user.dob || '',
+  pronouns: user.pronouns || '',
+  gender: user.gender || '',
+  verificationDocName: user.verificationDocName || '',
+  bio: user.bio || '',
+  avatar: user.profilePicture || user.avatar || '',
+  profilePicture: user.profilePicture || user.avatar || '',
+  coverImage: user.coverImage || '',
+  github: user.github || '',
+  linkedin: user.linkedin || '',
+  portfolio: user.portfolio || '',
+  followers: user.followers || 0,
+  following: user.following || 0,
+  followerIds: Array.isArray(user.followerIds) ? user.followerIds.map(String) : [],
+  followingIds: Array.isArray(user.followingIds) ? user.followingIds.map(String) : [],
+  cgpa: user.cgpa || (user.gpa ? user.gpa.toFixed(2) : '0.00'),
+  gpa: user.gpa !== undefined ? user.gpa : 0,
+  verified: user.verified,
+  xp: user.xp || 0,
+  streak: user.streak || 0,
+  consecutiveDays: user.consecutiveDays || 0,
+  lastActiveDate: user.lastActiveDate || '',
+  notesUploaded: user.notesUploaded || 0,
+  notesAudited: user.notesAudited || 0,
+  vaultCount: user.vaultCount || user.notesUploaded || 0,
+  memesCount: user.memesCount || 0,
+  eventsCount: user.eventsCount || 0,
+  discussionsCount: user.discussionsCount || 0,
+  problemsSolved: user.problemsSolved || 0,
+  solvedProblems: user.solvedProblems || [],
+});
 
 // @route POST /api/auth/register
 router.post('/register', async (req, res) => {
   try {
-    const { name, email, password, role, university } = req.body;
-    if (!name || !email || !password) return res.status(400).json({ message: 'Please fill all fields' });
-    const exists = await User.findOne({ email });
-    if (exists) return res.status(400).json({ message: 'Email already registered' });
-    const user = await User.create({ name, email, password, role: role || 'student', university: university || 'University' });
-    res.status(201).json({ token: generateToken(user._id), user: { _id: user._id, name: user.name, email: user.email, role: user.role, university: user.university, xp: user.xp, streak: user.streak, verified: user.verified } });
+    const {
+      name,
+      email,
+      password,
+      role,
+      university,
+      department,
+      year,
+      designation,
+      semester,
+      gradYear,
+      experience,
+      phone,
+      dob,
+      pronouns,
+      gender,
+      verificationDocName,
+    } = req.body;
+
+    if (!name || !email || !password) {
+      return res.status(400).json({ message: 'Please fill all required fields (name, email, password)' });
+    }
+
+    const cleanEmail = String(email).trim().toLowerCase();
+    const today = new Date().toISOString().split('T')[0];
+    const resolvedRole = role === 'teacher' ? 'teacher' : 'student';
+    const resolvedUni = university || 'Savitribai Phule Pune University (SPPU), Pune';
+    const resolvedDept = department || 'Computer Engineering';
+    const resolvedYear =
+      year ||
+      semester ||
+      (resolvedRole === 'teacher' ? designation || 'Faculty Lead' : 'Semester 3 (2nd Year)');
+
+    const userData = {
+      name,
+      email: cleanEmail,
+      password,
+      role: resolvedRole,
+      university: resolvedUni,
+      department: resolvedDept,
+      year: resolvedYear,
+      classYear: gradYear ? `Class of ${gradYear}` : resolvedRole === 'teacher' ? 'Faculty Lead' : 'Class of 2027',
+      designation: designation || (resolvedRole === 'teacher' ? 'Associate Professor' : 'Undergraduate Scholar'),
+      semester: semester || '',
+      gradYear: gradYear || '',
+      experience: experience || '',
+      phone: phone || '',
+      dob: dob || '',
+      pronouns: pronouns || '',
+      gender: gender || '',
+      verificationDocName: verificationDocName || '',
+      bio: '',
+      profilePicture: '',
+      avatar: '',
+      cgpa: '0.00',
+      gpa: 0,
+      xp: 0,
+      streak: 0,
+      consecutiveDays: 1,
+      lastActiveDate: today,
+      notesUploaded: 0,
+      vaultCount: 0,
+      memesCount: 0,
+      discussionsCount: 0,
+      problemsSolved: 0,
+      solvedProblems: [],
+      verified: true,
+    };
+
+    let createdUser;
+    if (mongoose.connection.readyState === 1) {
+      const exists = await User.findOne({ email: cleanEmail });
+      if (exists) {
+        return res.status(400).json({ message: 'Email already registered' });
+      }
+      createdUser = await User.create(userData);
+    } else {
+      const exists = findFallbackByEmail(cleanEmail);
+      if (exists) {
+        return res.status(400).json({ message: 'Email already registered' });
+      }
+      createdUser = await createFallbackUser(userData);
+    }
+
+    res.status(201).json({
+      token: generateToken(createdUser._id),
+      expiresIn: JWT_EXPIRY,
+      user: formatUserResponse(createdUser),
+    });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -24,19 +166,45 @@ router.post('/register', async (req, res) => {
 router.post('/login', async (req, res) => {
   try {
     const { email, password } = req.body;
-    const user = await User.findOne({ email });
-    if (!user || !(await user.matchPassword(password))) return res.status(401).json({ message: 'Invalid credentials' });
-    user.lastActive = Date.now();
-    await user.save();
-    res.json({ token: generateToken(user._id), user: { _id: user._id, name: user.name, email: user.email, role: user.role, university: user.university, xp: user.xp, streak: user.streak, verified: user.verified, gpa: user.gpa } });
+    const cleanEmail = String(email || '').trim().toLowerCase();
+
+    if (!cleanEmail || !password) {
+      return res.status(400).json({ message: 'Email and password are required' });
+    }
+
+    let user = null;
+    if (mongoose.connection.readyState === 1) {
+      user = await User.findOne({ email: cleanEmail });
+      if (!user || !(await user.matchPassword(password))) {
+        return res.status(401).json({ message: 'Invalid credentials or account not registered' });
+      }
+      user.lastActive = Date.now();
+      await user.save();
+    } else {
+      user = findFallbackByEmail(cleanEmail);
+      if (!user || !(await verifyFallbackPassword(user, password))) {
+        return res.status(401).json({ message: 'Invalid credentials or account not registered' });
+      }
+    }
+
+    res.json({
+      token: generateToken(user._id),
+      expiresIn: JWT_EXPIRY,
+      user: formatUserResponse(user),
+    });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 });
 
 // @route GET /api/auth/me
-router.get('/me', protect, async (req, res) => {
-  res.json(req.user);
+router.get('/me', authentication, async (req, res) => {
+  res.json(formatUserResponse(req.user));
+});
+
+// @route GET /api/auth/verify
+router.get('/verify', authentication, async (req, res) => {
+  res.json({ valid: true, user: formatUserResponse(req.user) });
 });
 
 module.exports = router;

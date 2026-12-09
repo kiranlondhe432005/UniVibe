@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 
 export default function ChooseRole() {
   const [selectedRole, setSelectedRole] = useState('student');
   const [toastMessage, setToastMessage] = useState('');
   const navigate = useNavigate();
-  const { loginAsDemo } = useAuth();
+  const location = useLocation();
+  const authRequired = location.state?.authRequired;
 
   const handleContinue = () => {
     setToastMessage(
@@ -17,12 +17,7 @@ export default function ChooseRole() {
 
     setTimeout(() => {
       navigate(selectedRole === 'teacher' ? '/signup-teacher' : '/signup-student');
-    }, 700);
-  };
-
-  const handleQuickDemo = (role) => {
-    loginAsDemo(role);
-    navigate(role === 'teacher' ? '/teacher-dashboard' : '/dashboard');
+    }, 500);
   };
 
   return (
@@ -80,6 +75,26 @@ export default function ChooseRole() {
             <p className="anim-fade-in-up delay-2" style={{ fontSize: '1rem', color: '#6B7280', lineHeight: 1.6 }}>
               Select your campus identity to customize your UniVibe experience and access specialized tools.
             </p>
+            {authRequired && (
+              <div
+                style={{
+                  marginTop: '1rem',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  padding: '0.5rem 1rem',
+                  borderRadius: '0.75rem',
+                  backgroundColor: '#FEF3C7',
+                  border: '1px solid #FDE68A',
+                  color: '#92400E',
+                  fontSize: '0.8125rem',
+                  fontWeight: 600,
+                }}
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: 17 }}>lock</span>
+                <span>Please sign up or log in to access campus features.</span>
+              </div>
+            )}
           </div>
 
           {/* Cards Grid */}
@@ -292,26 +307,6 @@ export default function ChooseRole() {
               <span className="material-symbols-outlined" style={{ fontSize: 20 }}>arrow_forward</span>
             </button>
 
-            {/* Quick Demo Instant Access */}
-            <div style={{ marginTop: '1rem', display: 'flex', gap: '0.5rem', width: '100%' }}>
-              <button
-                type="button"
-                onClick={() => handleQuickDemo('student')}
-                className="btn btn-secondary btn-press"
-                style={{ flex: 1, padding: '0.5rem', fontSize: '0.75rem' }}
-              >
-                ⚡ Instant Student Demo
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickDemo('teacher')}
-                className="btn btn-secondary btn-press"
-                style={{ flex: 1, padding: '0.5rem', fontSize: '0.75rem' }}
-              >
-                ⚡ Instant Teacher Demo
-              </button>
-            </div>
-
             <div style={{ marginTop: '1.25rem', textAlign: 'center' }}>
               <span style={{ fontSize: '0.875rem', color: '#6B7280' }}>Already registered? </span>
               <Link to="/login" style={{ fontSize: '0.875rem', fontWeight: 600, color: '#111827', textDecoration: 'underline' }}>
@@ -334,7 +329,7 @@ export default function ChooseRole() {
               }}
             >
               <span className="material-symbols-outlined" style={{ fontSize: 16, color: '#9CA3AF' }}>lock</span>
-              <span>Institutional .edu email required during verification • FERPA compliant</span>
+              <span>Institutional .in email required during verification • FERPA compliant</span>
             </div>
           </div>
         </div>

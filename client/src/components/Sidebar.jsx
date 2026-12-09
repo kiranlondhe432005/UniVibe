@@ -1,17 +1,58 @@
+import { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { getStoredNotes, getPendingAuditNotes } from '../data/notesStore';
 
 export default function Sidebar() {
   const location = useLocation();
-  const { user, logout } = useAuth();
+  const { user, logout, unreadNotifications } = useAuth();
   const isTeacher = user?.role === 'teacher';
+
+  // Dynamic Pending Audits Count (auto-syncing across tabs & updates)
+  const [pendingAuditCount, setPendingAuditCount] = useState(() => {
+    try {
+      return getPendingAuditNotes(getStoredNotes()).length;
+    } catch (e) {
+      return 0;
+    }
+  });
+
+  useEffect(() => {
+    const updateCount = () => {
+      try {
+        setPendingAuditCount(getPendingAuditNotes(getStoredNotes()).length);
+      } catch (e) {}
+    };
+    window.addEventListener('storage', updateCount);
+    window.addEventListener('focus', updateCount);
+    const interval = setInterval(updateCount, 1500);
+    return () => {
+      window.removeEventListener('storage', updateCount);
+      window.removeEventListener('focus', updateCount);
+      clearInterval(interval);
+    };
+  }, []);
 
   const navItems = [
     { label: 'Home', path: isTeacher ? '/teacher-dashboard' : '/dashboard', icon: 'home' },
     { label: 'Discussions', path: '/discussions', icon: 'forum' },
-    { label: 'Notifications', path: '/notifications', icon: 'notifications', badge: 5 },
+    {
+      label: 'Notifications',
+      path: '/notifications',
+      icon: 'notifications',
+      badge: unreadNotifications && unreadNotifications > 0 ? unreadNotifications : null,
+    },
     { label: 'Notes', path: '/notes', icon: 'menu_book' },
-    ...(isTeacher ? [{ label: 'Audit Desk', path: '/notes-verification', icon: 'verified', badge: 3 }] : []),
+    ...(isTeacher
+      ? [
+          {
+            label: 'Audit Desk',
+            path: '/notes-verification',
+            icon: 'verified',
+            badge: pendingAuditCount && pendingAuditCount > 0 ? pendingAuditCount : null,
+          },
+        ]
+      : []),
     { label: 'Events', path: '/events', icon: 'calendar_month' },
     { label: 'Memes', path: '/memes', icon: 'sentiment_very_satisfied' },
     { label: 'CodeArena', path: '/codearena', icon: 'terminal' },
@@ -39,7 +80,7 @@ export default function Sidebar() {
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
         {/* App Logo */}
         <div style={{ padding: '0 1.25rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <Link to="/" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          <Link to="/" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', textDecoration: 'none' }}>
             <div
               style={{
                 width: 36,
@@ -85,6 +126,7 @@ export default function Sidebar() {
                   backgroundColor: active ? '#111827' : 'transparent',
                   color: active ? '#FFFFFF' : '#6B7280',
                   transition: 'all 0.15s ease',
+                  textDecoration: 'none',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
@@ -100,7 +142,7 @@ export default function Sidebar() {
                   </span>
                   <span>{item.label}</span>
                 </div>
-                {item.badge && (
+                {item.badge !== null && item.badge !== undefined && (
                   <span
                     style={{
                       padding: '2px 7px',
@@ -150,7 +192,7 @@ export default function Sidebar() {
                 overflow: 'hidden',
               }}
             >
-              {user?.university || 'Stanford University'}
+              {user?.university || 'Savitribai Phule Pune University (SPPU)'}
             </span>
             <span style={{ fontSize: '0.6875rem', color: '#6B7280' }}>
               {isTeacher ? 'Faculty Member' : `${user?.department || 'CS'} • Undergrad`}
@@ -168,6 +210,7 @@ export default function Sidebar() {
               fontSize: '0.8125rem',
               fontWeight: 500,
               color: '#6B7280',
+              textDecoration: 'none',
             }}
           >
             <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
@@ -182,9 +225,12 @@ export default function Sidebar() {
               alignItems: 'center',
               gap: '0.375rem',
               fontSize: '0.8125rem',
-              fontWeight: 500,
+              fontWeight: 600,
               color: '#EF4444',
               cursor: 'pointer',
+              background: 'none',
+              border: 'none',
+              padding: 0,
             }}
             title="Log out"
           >

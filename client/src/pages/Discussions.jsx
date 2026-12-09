@@ -17,7 +17,7 @@ const defaultDiscussions = [
     createdAt: new Date(Date.now() - 3600000 * 3),
     replies: [
       { author: { name: 'Liam Kim' }, text: 'Does this cover DAGs with negative cycle detection?' },
-      { author: { name: 'Aarav Sharma' }, text: 'Check CLRS Chapter 15, page 362 has brilliant memoization breakdown.' },
+      { author: { name: 'Kiran Londhe' }, text: 'Check CLRS Chapter 15, page 362 has brilliant memoization breakdown.' },
     ],
   },
   {
@@ -65,7 +65,7 @@ const defaultDiscussions = [
 ];
 
 export default function Discussions() {
-  const { user } = useAuth();
+  const { user, incrementStat } = useAuth();
   const [discussions, setDiscussions] = useState(defaultDiscussions);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -149,14 +149,16 @@ export default function Discussions() {
       const added = res?.data || {
         _id: 'd-' + Date.now(),
         ...payload,
-        author: { name: user?.name || 'Aarav Sharma', university: user?.university || 'Stanford', role: user?.role || 'student', verified: true },
+        author: { name: user?.name || (user?.role === 'teacher' ? 'Prof. Faculty' : 'Campus Scholar'), university: user?.university || 'SPPU', role: user?.role || 'student', verified: true },
         upvotes: [user?._id || 'me'],
         replies: [],
         createdAt: new Date(),
       };
       setDiscussions([added, ...discussions]);
+      incrementStat('discussionsCount', 1);
+      incrementStat('xp', 10);
       setShowNewModal(false);
-      showToast('🎉 Discussion thread created!');
+      showToast('🎉 Discussion thread created (+10 XP)!');
       setNewDisc({ title: '', body: '', category: 'Academic', course: 'CS204', tags: '' });
     } catch (err) {
       showToast('Error creating discussion');
@@ -245,18 +247,19 @@ export default function Discussions() {
                   >
                     <div style={{ display: 'flex', gap: '1rem' }}>
                       
-                      {/* Upvote button */}
+                      {/* Like / Heart button */}
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
                         <button
                           onClick={() => handleUpvote(disc._id)}
+                          aria-label={hasVoted ? 'Unlike discussion' : 'Like discussion'}
                           style={{
                             width: 38,
                             height: 38,
                             borderRadius: '0.5rem',
                             border: '1px solid',
-                            borderColor: hasVoted ? '#111827' : '#E5E7EB',
-                            backgroundColor: hasVoted ? '#111827' : '#F9FAFB',
-                            color: hasVoted ? '#FFFFFF' : '#111827',
+                            borderColor: hasVoted ? '#EF4444' : '#E5E7EB',
+                            backgroundColor: hasVoted ? '#FEF2F2' : '#F9FAFB',
+                            color: '#EF4444',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -264,9 +267,18 @@ export default function Discussions() {
                             transition: 'all 0.15s',
                           }}
                         >
-                          <span className="material-symbols-outlined" style={{ fontSize: 20 }}>keyboard_arrow_up</span>
+                          <span
+                            className="material-symbols-outlined"
+                            style={{
+                              fontSize: 20,
+                              color: '#EF4444',
+                              fontVariationSettings: hasVoted ? "'FILL' 1" : "'FILL' 0",
+                            }}
+                          >
+                            favorite
+                          </span>
                         </button>
-                        <span style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#111827' }}>
+                        <span style={{ fontSize: '0.8125rem', fontWeight: 700, color: hasVoted ? '#DC2626' : '#111827' }}>
                           {disc.upvotes.length}
                         </span>
                       </div>

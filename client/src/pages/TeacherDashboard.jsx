@@ -4,61 +4,127 @@ import Sidebar from '../components/Sidebar';
 import Topbar from '../components/Topbar';
 import { useAuth, API } from '../context/AuthContext';
 import axios from 'axios';
-
-const initialQueue = [
-  {
-    _id: 'q1',
-    title: 'Computer Networks: TCP/IP Stack, Routing Protocols & Socket Programming',
-    author: { name: 'Kevin Lin', university: 'MIT' },
-    course: 'CS305',
-    subject: 'Networks',
-    pages: 56,
-    submittedAt: 'Today, 2:15 PM',
-    status: 'pending',
-  },
-  {
-    _id: 'q2',
-    title: 'Distributed Consensus: Raft, Paxos & Byzantine Fault Tolerance',
-    author: { name: 'Aarav Sharma', university: 'Stanford University' },
-    course: 'CS244B',
-    subject: 'Distributed Systems',
-    pages: 42,
-    submittedAt: 'Yesterday, 6:40 PM',
-    status: 'pending',
-  },
-  {
-    _id: 'q3',
-    title: 'Compiler Design: LLVM IR, Lexical Parsing & AST Optimization Rules',
-    author: { name: 'Devon Ray', university: 'UC Berkeley' },
-    course: 'CS164',
-    subject: 'Compilers',
-    pages: 68,
-    submittedAt: '2 days ago',
-    status: 'pending',
-  },
-];
+import { getStoredNotes, saveStoredNotes, getPendingAuditNotes } from '../data/notesStore';
+import PdfAnnotationStudio from '../components/PdfAnnotationStudio';
 
 export default function TeacherDashboard() {
-  const { user } = useAuth();
-  const [queue, setQueue] = useState(initialQueue);
+  const { user, addNotification } = useAuth();
+  const [allNotes, setAllNotes] = useState(getStoredNotes);
+  const [annotateNote, setAnnotateNote] = useState(null); // Active note for PDF Annotation Studio
   const [toastMessage, setToastMessage] = useState('');
+
+  // Live Auto-Sync with LocalStorage & Backend Queue
+  const refreshQueue = () => {
+    const current = getStoredNotes();
+    setAllNotes(current);
+    axios
+      .get(`${API}/notes/audit-queue`)
+      .then((r) => {
+        if (r.data?.length) {
+          const serverPending = r.data;
+          const merged = [...current];
+          serverPending.forEach((sp) => {
+            if (!merged.some((m) => m._id === sp._id || m.title === sp.title)) {
+              merged.push(sp);
+            }
+          });
+          setAllNotes(merged);
+          saveStoredNotes(merged);
+        }
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    refreshQueue();
+    window.addEventListener('storage', refreshQueue);
+    window.addEventListener('focus', refreshQueue);
+    const interval = setInterval(refreshQueue, 1500);
+    return () => {
+      window.removeEventListener('storage', refreshQueue);
+      window.removeEventListener('focus', refreshQueue);
+      clearInterval(interval);
+    };
+  }, []);
 
   const showToast = (msg) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(''), 3000);
+    setTimeout(() => setToastMessage(''), 3500);
   };
 
-  const handleVerify = async (id, title) => {
+  const pendingQueue = getPendingAuditNotes(allNotes);
+  const verifiedCount = allNotes.filter((n) => n.verified).length;
+
+  // Teacher Approve (Accept)
+  const handleVerify = async (noteOrId, maybeTitle) => {
+    const id = typeof noteOrId === 'object' ? noteOrId._id : noteOrId;
+    const title = typeof noteOrId === 'object' ? noteOrId.title : maybeTitle;
+
+    const updated = allNotes.map((item) =>
+      item._id === id ? { ...item, verified: true, status: 'approved', reviewFeedback: '' } : item
+    );
+    setAllNotes(updated);
+    saveStoredNotes(updated);
+
     try {
       await axios.post(`${API}/notes/${id}/verify`).catch(() => {});
     } catch (e) {}
-    setQueue(queue.filter((item) => item._id !== id));
+
+    addNotification({
+      type: 'note',
+      title: 'Note Verified by Faculty! 🎓',
+      message: `Your study guide "${title}" has been audited and granted a Verified Seal by ${user?.name || 'Faculty'}. It is now published in the public vault.`,
+      link: '/notes',
+    });
+
+    if (annotateNote && annotateNote._id === id) {
+      setAnnotateNote(null);
+    }
+
     showToast(`✅ "${title}" verified & granted faculty seal!`);
   };
 
-  const handleReject = (id, title) => {
-    setQueue(queue.filter((item) => item._id !== id));
-    showToast(`Revision requested for "${title}"`);
+  // Teacher Save Revision with PDF Markup & Annotations
+  const handleSaveRevisionMarkup = async ({ reason, annotations, annotatedPreview }) => {
+    if (!annotateNote) return;
+
+    const id = annotateNote._id;
+    const title = annotateNote.title;
+    const feedbackText = reason.trim() || 'Please correct the circled mistakes and resubmit.';
+
+    const updated = allNotes.map((item) =>
+      item._id === id
+        ? {
+            ...item,
+            verified: false,
+            status: 'rejected',
+            reviewFeedback: feedbackText,
+            annotations: annotations || [],
+            annotatedPreview: annotatedPreview || '',
+          }
+        : item
+    );
+
+    setAllNotes(updated);
+    saveStoredNotes(updated);
+
+    try {
+      await axios.post(`${API}/notes/${id}/reject`, {
+        reason: feedbackText,
+        annotations,
+        annotatedPreview,
+      }).catch(() => {});
+    } catch (e) {}
+
+    addNotification({
+      type: 'warning',
+      title: 'Revision Requested on Your PDF Note ⚠️',
+      message: `Faculty marked corrections (circles, squares, underlines) on "${title}": "${feedbackText}". Check your vault to view the markup and resubmit.`,
+      link: '/notes',
+    });
+
+    showToast(`⚠️ Revision with PDF markup dispatched to student for "${title}".`);
+    setAnnotateNote(null);
   };
 
   return (
@@ -90,7 +156,7 @@ export default function TeacherDashboard() {
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
                   <Link to="/notes-verification" className="btn btn-primary btn-press">
                     <span className="material-symbols-outlined" style={{ fontSize: 18 }}>checklist</span>
-                    Audit Full Queue ({queue.length})
+                    Audit Full Desk ({pendingQueue.length})
                   </Link>
                 </div>
               </div>
@@ -98,9 +164,9 @@ export default function TeacherDashboard() {
               {/* Stats overview */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
                 {[
-                  { label: 'Pending Audit', val: queue.length, icon: 'pending_actions', color: '#B45309', bg: '#FEF3C7' },
-                  { label: 'Verified Vaults', val: '128', icon: 'verified', color: '#15803D', bg: '#DCFCE7' },
-                  { label: 'Student Inquiries', val: '42', icon: 'forum', color: '#2563EB', bg: '#EFF6FF' },
+                  { label: 'Pending Audit', val: pendingQueue.length, icon: 'pending_actions', color: '#B45309', bg: '#FEF3C7' },
+                  { label: 'Verified Vaults', val: verifiedCount, icon: 'verified', color: '#15803D', bg: '#DCFCE7' },
+                  { label: 'Student Inquiries', val: user?.discussionsCount || '12', icon: 'forum', color: '#2563EB', bg: '#EFF6FF' },
                   { label: 'Active Courses', val: '4', icon: 'auto_stories', color: '#7C3AED', bg: '#EDE9FE' },
                 ].map((s) => (
                   <div key={s.label} style={{ padding: '1rem', borderRadius: '0.75rem', backgroundColor: '#F9FAFB', border: '1px solid #E5E7EB', display: 'flex', alignItems: 'center', gap: '0.875rem' }}>
@@ -116,69 +182,125 @@ export default function TeacherDashboard() {
               </div>
             </div>
 
-            {/* Verification Queue Section */}
-            <div className="card anim-fade-in-up delay-1" style={{ padding: '1.5rem', backgroundColor: '#FFFFFF' }}>
-              <div className="section-header">
+            {/* Verification Queue - Fully-fledged PDF Preview & Annotation */}
+            <div className="card anim-fade-in-up delay-1" style={{ padding: '2rem', backgroundColor: '#FFFFFF' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '1.25rem' }}>
                 <div>
-                  <h2 className="section-title">Pending Student Submissions Awaiting Audit</h2>
-                  <p style={{ fontSize: '0.8125rem', color: '#6B7280' }}>
-                    Verify academic accuracy, completeness, and adherence to collegiate course syllabi.
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <span className="material-symbols-outlined" style={{ color: '#D97706', fontSize: 24 }}>draw</span>
+                    <h2 style={{ fontSize: '1.25rem', fontWeight: 800, color: '#111827' }}>
+                      Student Study Guides Pending Audit & PDF Markup
+                    </h2>
+                  </div>
+                  <p style={{ fontSize: '0.8125rem', color: '#6B7280', margin: '2px 0 0' }}>
+                    Fully-fledged preview: Click &ldquo;Audit & Markup PDF&rdquo; to open the document, circle/box mistakes with annotation tools, and return marked revisions to students.
                   </p>
                 </div>
-                <span className="badge badge-amber">{queue.length} in queue</span>
+                <span className="badge badge-amber">{pendingQueue.length} Awaiting Faculty Review</span>
               </div>
 
-              {queue.length === 0 ? (
-                <div className="empty-state">
-                  <span className="material-symbols-outlined" style={{ fontSize: 48, color: '#10B981' }}>check_circle</span>
-                  <div style={{ fontWeight: 700, color: '#111827' }}>Queue is completely up to date!</div>
-                  <div style={{ fontSize: '0.8125rem' }}>All submitted student notes have been reviewed.</div>
+              {pendingQueue.length === 0 ? (
+                <div style={{ padding: '3rem 1rem', textAlign: 'center', backgroundColor: '#F9FAFB', borderRadius: '0.75rem', border: '1px dashed #E5E7EB' }}>
+                  <span className="material-symbols-outlined" style={{ fontSize: 44, color: '#10B981', marginBottom: '0.5rem' }}>
+                    task_alt
+                  </span>
+                  <div style={{ fontSize: '1.125rem', fontWeight: 700, color: '#111827' }}>All Student Notes Verified!</div>
+                  <p style={{ fontSize: '0.8125rem', color: '#6B7280', maxWidth: 420, margin: '0.25rem auto 1rem' }}>
+                    No pending student uploads. Any new submissions will appear here for PDF preview, annotation, and verification.
+                  </p>
+                  <Link to="/notes" className="btn btn-secondary">
+                    View Published Notes Vault
+                  </Link>
                 </div>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
-                  {queue.map((item) => (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                  {pendingQueue.map((item) => (
                     <div
                       key={item._id}
                       style={{
                         padding: '1.25rem',
                         borderRadius: '0.75rem',
                         border: '1px solid #E5E7EB',
-                        backgroundColor: '#F9FAFB',
+                        backgroundColor: '#FFFFFF',
                         display: 'flex',
                         flexWrap: 'wrap',
-                        alignItems: 'center',
                         justifyContent: 'space-between',
+                        alignItems: 'center',
                         gap: '1rem',
+                        transition: 'box-shadow 0.15s ease',
                       }}
+                      className="hover-lift"
                     >
                       <div style={{ flex: 1, minWidth: 280 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.375rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: 4 }}>
                           <span className="badge badge-gray">{item.course}</span>
-                          <span style={{ fontSize: '0.75rem', color: '#6B7280' }}>
-                            by <strong>{item.author.name}</strong> ({item.author.university}) • {item.pages} pages • {item.submittedAt}
+                          <span className="badge badge-amber">
+                            {item.status === 'rejected' ? 'Revision Pending' : 'Pending Review'}
                           </span>
+                          {item.annotations && item.annotations.length > 0 && (
+                            <span className="badge badge-blue">
+                              {item.annotations.length} Markup Annotations
+                            </span>
+                          )}
                         </div>
-                        <h3 style={{ fontSize: '1rem', fontWeight: 700, color: '#111827', marginBottom: '0.25rem' }}>
+
+                        <h3 style={{ fontSize: '1rem', fontWeight: 700, color: '#111827', margin: '0 0 0.25rem', lineHeight: 1.3 }}>
                           {item.title}
                         </h3>
-                        <span style={{ fontSize: '0.75rem', color: '#6B7280' }}>Subject Area: {item.subject}</span>
+
+                        <div style={{ fontSize: '0.75rem', color: '#6B7280', display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                          <span>By <strong>{item.author?.name || item.author || 'Student'}</strong> ({item.author?.university || item.university || 'Campus'})</span>
+                          <span>•</span>
+                          <span>{item.pages || 1} Pages</span>
+                          {item.fileSize && <span>• Size: {item.fileSize}</span>}
+                        </div>
+
+                        {/* PDF attachment indicator */}
+                        <div
+                          onClick={() => setAnnotateNote(item)}
+                          style={{
+                            marginTop: '0.5rem',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.375rem',
+                            padding: '0.2rem 0.5rem',
+                            borderRadius: '4px',
+                            backgroundColor: '#EFF6FF',
+                            color: '#2563EB',
+                            fontSize: '0.75rem',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                          title="Click to open full PDF preview and markup studio"
+                        >
+                          <span className="material-symbols-outlined" style={{ fontSize: 15, color: '#DC2626' }}>picture_as_pdf</span>
+                          <span>{item.fileName || 'Attached_Study_Guide.pdf'}</span>
+                          <span style={{ textDecoration: 'underline', marginLeft: 4 }}>Open PDF Studio →</span>
+                        </div>
                       </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      {/* Action buttons (Notice: Old metadata Edit button removed!) */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        
+                        {/* Audit & PDF Markup Studio button */}
                         <button
-                          onClick={() => handleReject(item._id, item.title)}
+                          onClick={() => setAnnotateNote(item)}
                           className="btn btn-secondary btn-press"
-                          style={{ fontSize: '0.8125rem' }}
+                          style={{ fontSize: '0.75rem', height: 36, padding: '0 0.875rem', borderColor: '#FCA5A5', color: '#DC2626', fontWeight: 700 }}
+                          title="Open fully-fledged PDF view and mark mistakes with circle, square, or underline"
                         >
-                          Request Revision
+                          <span className="material-symbols-outlined" style={{ fontSize: 16 }}>draw</span>
+                          Audit & Markup PDF
                         </button>
+
+                        {/* Approve button */}
                         <button
-                          onClick={() => handleVerify(item._id, item.title)}
+                          onClick={() => handleVerify(item._id, item.title, item.author)}
                           className="btn btn-primary btn-press"
-                          style={{ fontSize: '0.8125rem', backgroundColor: '#15803D' }}
+                          style={{ fontSize: '0.75rem', height: 36, padding: '0 0.875rem', backgroundColor: '#15803D' }}
                         >
-                          <span className="material-symbols-outlined" style={{ fontSize: 18 }}>verified</span>
-                          Approve & Issue Seal
+                          <span className="material-symbols-outlined" style={{ fontSize: 16 }}>verified</span>
+                          Accept & Verify
                         </button>
                       </div>
                     </div>
@@ -187,7 +309,7 @@ export default function TeacherDashboard() {
               )}
             </div>
 
-            {/* Faculty Quick Shortcuts */}
+            {/* Syllabi and Q&A desk */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.25rem' }}>
               <div className="card anim-fade-in-up delay-2" style={{ padding: '1.5rem', backgroundColor: '#FFFFFF' }}>
                 <h3 style={{ fontSize: '1.0625rem', fontWeight: 700, marginBottom: '0.5rem' }}>Department Course Syllabi</h3>
@@ -226,6 +348,17 @@ export default function TeacherDashboard() {
           </div>
         </main>
       </div>
+
+      {/* PDF Full-Fledged Preview & Annotation Studio Modal */}
+      {annotateNote && (
+        <PdfAnnotationStudio
+          note={annotateNote}
+          onClose={() => setAnnotateNote(null)}
+          onSaveRevision={handleSaveRevisionMarkup}
+          onApprove={handleVerify}
+          readOnly={false}
+        />
+      )}
 
       {/* Toast */}
       {toastMessage && (
