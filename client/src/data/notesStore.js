@@ -151,11 +151,24 @@ export function filterNotesForUser(allNotes, currentUser) {
   return allNotes.filter((n) => {
     if (n.verified) return true;
     const authorId = String(n.author?._id || n.author || '');
-    return authorId === currentUserId || n.isUserUploaded;
+    return authorId !== '' && authorId === currentUserId;
   });
 }
 
 // Get non-verified notes for the teacher audit desk
 export function getPendingAuditNotes(allNotes) {
   return allNotes.filter((n) => !n.verified || n.status === 'pending');
+}
+
+// Merge server-persisted notes with any offline-only local notes without letting stale local entries override server data
+export function mergeServerAndLocalNotes(serverNotes, localNotes) {
+  const merged = [...serverNotes];
+  (localNotes || []).forEach((ln) => {
+    const isSeedDemo = /^n[1-6]$/.test(String(ln._id || ''));
+    const alreadyExists = merged.some((m) => String(m._id) === String(ln._id));
+    if (!alreadyExists && (isSeedDemo || ln.offlineOnly)) {
+      merged.push(ln);
+    }
+  });
+  return merged;
 }

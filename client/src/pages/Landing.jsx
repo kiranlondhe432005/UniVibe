@@ -4,7 +4,7 @@ import { useState } from 'react';
 const features = [
   { icon: 'school', color: '#16A34A', tint: '#DCFCE7', label: 'Academic', title: 'Verified Notes', desc: 'Crowdsourced study guides, past exams & lecture notes authenticated by professors and top TAs.', link: '/notes', cta: 'Browse Vaults' },
   { icon: 'celebration', color: '#B45309', tint: '#FEF3C7', label: 'Social & Career', title: 'Campus Events', desc: 'Never miss a hackathon, workshop, club mixer or cultural fest with real-time RSVPs.', link: '/events', cta: 'Explore Calendar' },
-  { icon: 'sentiment_very_satisfied', color: '#111827', tint: '#F3F4F6', label: 'Community', title: 'MemeZone', desc: 'Campus humor, relatable exam stress memes & inside jokes curated by students, for students.', link: '/memes', cta: 'View Feed' },
+  { icon: 'dynamic_feed', color: '#111827', tint: '#F3F4F6', label: 'Community', title: 'Campus Feed', desc: 'Share semester results, hackathon wins, academic milestones & faculty announcements across your campus.', link: '/feed', cta: 'View Feed' },
   { icon: 'terminal', color: '#4F46E5', tint: '#EEF2FF', label: 'Tech', title: 'CodeArena', desc: 'Real-time competitive coding battles, algorithmic duels & campus leaderboards for tech interview prep.', link: '/codearena', cta: 'Join Next Duel' },
 ];
 
@@ -30,7 +30,7 @@ export default function Landing() {
               <span style={{ fontSize:'1.25rem', fontWeight:800, color:'#111827', letterSpacing:'-0.02em' }}>UniVibe</span>
             </Link>
             <nav style={{ display:'flex', gap:'0.25rem' }}>
-              {['Notes','Events','Memes','CodeArena'].map(x => (
+              {['Notes','Events','Feed','CodeArena'].map(x => (
                 <Link key={x} to={`/${x.toLowerCase()}`} style={{ padding:'0.375rem 0.875rem', borderRadius:'0.5rem', fontSize:'0.875rem', fontWeight:500, color:'#6B7280', transition:'all 0.15s' }}>{x}</Link>
               ))}
             </nav>
@@ -53,10 +53,10 @@ export default function Landing() {
               <span style={{ fontSize:'0.75rem', fontWeight:600, background:'#FEF3C7', color:'#B45309', padding:'2px 8px', borderRadius:9999 }}>140+ Campuses Live</span>
             </div>
             <h1 className="anim-fade-in-up delay-1" style={{ fontSize:'clamp(2rem,5vw,3.5rem)', fontWeight:800, color:'#111827', letterSpacing:'-0.03em', lineHeight:1.15, maxWidth:900, marginBottom:'1.25rem' }}>
-              Notes. Memes. Events.<br /><span>All in one UniVibe.</span>
+              Notes. Feed. Events.<br /><span>All in one UniVibe.</span>
             </h1>
             <p className="anim-fade-in-up delay-2" style={{ fontSize:'1.125rem', color:'#6B7280', maxWidth:680, lineHeight:1.7, marginBottom:'2rem' }}>
-              The definitive campus companion connecting ambitious college students. Share peer-reviewed notes, RSVP for campus hackathons, blow off steam with memes, and test your code on CodeArena.
+              The definitive campus companion connecting ambitious college students. Share peer-reviewed notes, RSVP for campus hackathons, share achievements on the campus feed, and test your C++ code on CodeArena.
             </p>
             <div className="anim-fade-in-up delay-3" style={{ display:'flex', gap:'0.75rem', flexWrap:'wrap', justifyContent:'center', marginBottom:'3rem' }}>
               <Link to="/signup" className="btn btn-primary btn-press" style={{ padding:'0.75rem 1.75rem', fontSize:'0.9375rem', borderRadius:'0.75rem' }}>

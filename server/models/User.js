@@ -41,7 +41,7 @@ const userSchema = new mongoose.Schema({
   lastActive: { type: Date, default: Date.now },
   notesUploaded: { type: Number, default: 0 },
   vaultCount: { type: Number, default: 0 },
-  memesCount: { type: Number, default: 0 },
+  feedCount: { type: Number, default: 0 },
   discussionsCount: { type: Number, default: 0 },
   problemsSolved: { type: Number, default: 0 },
   solvedProblems: [{ type: Number }],

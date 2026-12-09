@@ -5,6 +5,7 @@ import Sidebar from '../components/Sidebar';
 import Topbar from '../components/Topbar';
 import { useAuth, API, getUsersDb } from '../context/AuthContext';
 import { getStoredNotes } from '../data/notesStore';
+import { getEffectiveStreak } from '../utils/streak';
 
 const defaultCovers = [
   { id: 'stanford', name: 'Stanford Quad', url: 'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?auto=format&fit=crop&w=1600&q=80' },
@@ -80,7 +81,7 @@ export default function Profile() {
     };
   }, [id, isOwnProfile, user?._id, user?.followingIds]);
 
-  // Repository Tabs: 'notes', 'memes', 'discussions'
+  // Repository Tabs: 'notes', 'feed', 'discussions'
   const [activeTab, setActiveTab] = useState('notes');
   const [noteStatusFilter, setNoteStatusFilter] = useState('all'); // 'all', 'verified', 'pending'
   const [arenaDivision, setArenaDivision] = useState('division'); // 'division' | 'national'
@@ -322,18 +323,18 @@ export default function Profile() {
     return userNotesList;
   }, [userNotesList, noteStatusFilter]);
 
-  // 2. Dynamic User Memes
-  const userMemesList = useMemo(() => {
-    const saved = localStorage.getItem('uvCampusMemes');
+  // 2. Dynamic User Feed Posts
+  const userFeedList = useMemo(() => {
+    const saved = localStorage.getItem('uvCampusFeed');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
           return parsed.filter(
-            (m) =>
-              m.author?.name === activeProfile?.name ||
-              String(m.author?._id) === String(activeProfile?._id) ||
-              (isOwnProfile && m.isUserUploaded)
+            (p) =>
+              p.author?.name === activeProfile?.name ||
+              String(p.author?._id) === String(activeProfile?._id) ||
+              (isOwnProfile && p.isUserUploaded)
           );
         }
       } catch (e) {}
@@ -341,9 +342,9 @@ export default function Profile() {
     return [];
   }, [activeProfile, isOwnProfile]);
 
-  const totalMemeUpvotes = useMemo(() => {
-    return userMemesList.reduce((acc, m) => acc + (Number(m.likesCount) || 0), 0);
-  }, [userMemesList]);
+  const totalFeedUpvotes = useMemo(() => {
+    return userFeedList.reduce((acc, p) => acc + (Number(p.likesCount) || 0), 0);
+  }, [userFeedList]);
 
   // 3. Dynamic User Discussions
   const userDiscussionsList = useMemo(() => {
@@ -365,11 +366,11 @@ export default function Profile() {
 
   // Core Dynamic Counts (respects 0 for fresh user, never falls back to hardcoded numbers)
   const notesCount = activeProfile?.notesUploaded !== undefined ? Number(activeProfile.notesUploaded) : userNotesList.length;
-  const memesCount = activeProfile?.memesCount !== undefined ? Number(activeProfile.memesCount) : userMemesList.length;
+  const feedCount = activeProfile?.feedCount !== undefined ? Number(activeProfile.feedCount) : userFeedList.length;
   const eventsCount = Number(activeProfile?.eventsCount ?? 0);
   const discussionsCount = activeProfile?.discussionsCount !== undefined ? Number(activeProfile.discussionsCount) : userDiscussionsList.length;
   const xp = Number(activeProfile?.xp ?? 0);
-  const streak = Number(activeProfile?.streak ?? 0);
+  const streak = getEffectiveStreak(activeProfile?.streak, activeProfile?.lastProblemSolvedDate);
   const problemsSolved = Number(activeProfile?.problemsSolved ?? (activeProfile?.solvedProblems?.length || 0));
   const followersCount = Number(activeProfile?.followers ?? 0);
   const followingCount = Number(activeProfile?.following ?? 0);
@@ -411,7 +412,7 @@ export default function Profile() {
     { id: 'b3', title: `${streak > 0 ? streak : 1}-Day Streak`, icon: 'local_fire_department', sub: 'Daily CodeArena', color: '#EA580C', bg: '#FFEDD5', unlocked: streak >= 1, req: 'Solve problems on consecutive days' },
     { id: 'b4', title: "HackMIT '25", icon: 'emoji_events', sub: 'Finalist Honor', color: '#2563EB', bg: '#EFF6FF', unlocked: eventsCount >= 1, req: 'Participate in a campus hackathon or summit' },
     { id: 'b5', title: 'Vault Contributor', icon: 'diamond', sub: '>1,000 Peer DLs', color: '#7C3AED', bg: '#EDE9FE', unlocked: notesCount >= 2, req: 'Upload 2+ shared study guides' },
-    { id: 'b6', title: 'Meme Lord Tier 2', icon: 'sentiment_very_satisfied', sub: 'Campus Karma', color: '#DB2777', bg: '#FDF2F8', unlocked: memesCount >= 1, req: 'Publish at least 1 meme to MemeZone' },
+    { id: 'b6', title: 'Feed Contributor', icon: 'dynamic_feed', sub: 'Campus Highlights', color: '#DB2777', bg: '#FDF2F8', unlocked: feedCount >= 1, req: 'Publish at least 1 post to Campus Feed' },
     { id: 'b7', title: 'Algorithm Prodigy', icon: 'psychology', sub: 'Problem Solver', color: '#4F46E5', bg: '#EEF2FF', unlocked: problemsSolved >= 5, req: 'Solve 5+ DSA problems in CodeArena' },
     { id: 'b8', title: 'DP Grandmaster', icon: 'hub', sub: 'Dynamic Programming', color: '#9333EA', bg: '#F3E8FF', unlocked: problemsSolved >= 15, req: 'Solve 15+ problems in CodeArena' },
     { id: 'b9', title: 'Speed Solver', icon: 'speed', sub: 'Sub-10ms Runtime', color: '#D97706', bg: '#FEF3C7', unlocked: problemsSolved >= 1, req: 'Submit an accepted solution in CodeArena' },
@@ -1101,7 +1102,7 @@ export default function Profile() {
                   </div>
                 </div>
 
-                {/* Card 2: Memes & Humor */}
+                {/* Card 2: Campus Feed */}
                 <div
                   className="hover-lift"
                   style={{
@@ -1117,20 +1118,20 @@ export default function Profile() {
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ fontSize: '0.6875rem', fontWeight: 700, color: '#6B7280', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
-                      MEMES & HUMOR
+                      CAMPUS FEED
                     </span>
                     <div style={{ width: 32, height: 32, borderRadius: '10px', backgroundColor: '#FDF2F8', color: '#DB2777', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <span className="material-symbols-outlined" style={{ fontSize: 18 }}>sentiment_very_satisfied</span>
+                      <span className="material-symbols-outlined" style={{ fontSize: 18 }}>dynamic_feed</span>
                     </div>
                   </div>
                   <div style={{ marginTop: '1rem' }}>
                     <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#111827', lineHeight: 1 }}>
-                      {memesCount}
+                      {feedCount}
                     </div>
                     <p style={{ fontSize: '0.75rem', color: '#6B7280', margin: '6px 0 0', display: 'flex', alignItems: 'center', gap: 4 }}>
                       <span className="material-symbols-outlined" style={{ fontSize: 14, color: '#16A34A' }}>trending_up</span>
                       <span>
-                        {totalMemeUpvotes || (memesCount > 0 ? memesCount * 140 : 0)} Upvotes • {Math.floor(memesCount / 4)}x Meme of Day
+                        {totalFeedUpvotes || (feedCount > 0 ? feedCount * 24 : 0)} Likes • Campus Posts
                       </span>
                     </p>
                   </div>
@@ -1360,24 +1361,24 @@ export default function Profile() {
 
                       <button
                         type="button"
-                        onClick={() => setActiveTab('memes')}
+                        onClick={() => setActiveTab('feed')}
                         style={{
                           padding: '0.35rem 0.875rem',
                           borderRadius: '8px',
                           border: 'none',
-                          backgroundColor: activeTab === 'memes' ? '#111827' : 'transparent',
-                          color: activeTab === 'memes' ? '#FFFFFF' : '#6B7280',
+                          backgroundColor: activeTab === 'feed' ? '#111827' : 'transparent',
+                          color: activeTab === 'feed' ? '#FFFFFF' : '#6B7280',
                           fontSize: '0.75rem',
                           fontWeight: 700,
                           cursor: 'pointer',
                           display: 'flex',
                           alignItems: 'center',
                           gap: 6,
-                          boxShadow: activeTab === 'memes' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
+                          boxShadow: activeTab === 'feed' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
                         }}
                       >
-                        <span className="material-symbols-outlined" style={{ fontSize: 16 }}>sentiment_very_satisfied</span>
-                        <span>Memes ({memesCount})</span>
+                        <span className="material-symbols-outlined" style={{ fontSize: 16 }}>dynamic_feed</span>
+                        <span>Feed ({feedCount})</span>
                       </button>
 
                       <button
@@ -1649,20 +1650,20 @@ export default function Profile() {
                     </div>
                   )}
 
-                  {/* TAB 2: MEMES LIST */}
-                  {activeTab === 'memes' && (
+                  {/* TAB 2: FEED POSTS LIST */}
+                  {activeTab === 'feed' && (
                     <div style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                      {memesCount === 0 && userMemesList.length === 0 ? (
+                      {feedCount === 0 && userFeedList.length === 0 ? (
                         <div style={{ padding: '2.5rem 1rem', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
                           <div style={{ width: 56, height: 56, borderRadius: '16px', backgroundColor: '#FDF2F8', color: '#DB2777', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                            <span className="material-symbols-outlined" style={{ fontSize: 28 }}>sentiment_very_satisfied</span>
+                            <span className="material-symbols-outlined" style={{ fontSize: 28 }}>dynamic_feed</span>
                           </div>
-                          <h3 style={{ fontSize: '1rem', fontWeight: 800, color: '#111827', margin: 0 }}>No Memes Shared Yet</h3>
+                          <h3 style={{ fontSize: '1rem', fontWeight: 800, color: '#111827', margin: 0 }}>No Feed Posts Shared Yet</h3>
                           <p style={{ fontSize: '0.75rem', color: '#6B7280', margin: 0, maxWidth: 380 }}>
-                            Post relatable midterm jokes, compiler bugs, and dorm moments in MemeZone to earn campus upvotes and Meme Lord badges!
+                            Share your academic results, project milestones, and campus updates in Feed!
                           </p>
                           <Link
-                            to="/memes"
+                            to="/feed"
                             style={{
                               marginTop: 6,
                               padding: '0.5rem 1.125rem',
@@ -1678,18 +1679,18 @@ export default function Profile() {
                             }}
                             className="hover-lift"
                           >
-                            <span className="material-symbols-outlined" style={{ fontSize: 16 }}>add_reaction</span>
-                            <span>Create Meme in MemeZone</span>
+                            <span className="material-symbols-outlined" style={{ fontSize: 16 }}>add</span>
+                            <span>Create Post in Feed</span>
                           </Link>
                         </div>
                       ) : (
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
-                          {(userMemesList.length > 0 ? userMemesList : [
-                            { _id: 'm1', caption: 'When the recursive function terminates without a stack overflow at 11:59 PM submission.', likesCount: 4200, tag: 'Meme of the Day #42' },
-                            { _id: 'm2', caption: 'Prof: "The midterm is straightforward." The exam: Prove P != NP using only Bellman-Ford and a compass.', likesCount: 3900, tag: 'Stanford CS Subfeed' },
-                          ]).map((m) => (
+                          {(userFeedList.length > 0 ? userFeedList : [
+                            { _id: 'f1', caption: 'Cleared Semester 7 with 9.2 SGPA! Grateful for the Algorithms & DBMS revision sessions.', likesCount: 242, tag: 'Semester Result' },
+                            { _id: 'f2', caption: 'Our team placed 1st at the Campus Innovation Hackathon with an AI study companion.', likesCount: 189, tag: 'Project Showcase' },
+                          ]).map((p) => (
                             <div
-                              key={m._id}
+                              key={p._id}
                               style={{
                                 padding: '1rem',
                                 borderRadius: '12px',
@@ -1700,16 +1701,16 @@ export default function Profile() {
                                 justifyContent: 'space-between',
                               }}
                             >
-                              <p style={{ fontSize: '0.8125rem', color: '#111827', fontStyle: 'italic', lineHeight: 1.5, margin: '0 0 0.875rem' }}>
-                                &ldquo;{m.caption}&rdquo;
+                              <p style={{ fontSize: '0.8125rem', color: '#111827', lineHeight: 1.5, margin: '0 0 0.875rem' }}>
+                                &ldquo;{p.caption}&rdquo;
                               </p>
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.6875rem', borderTop: '1px solid #E5E7EB', paddingTop: '0.5rem' }}>
                                 <span style={{ fontWeight: 700, color: '#111827', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                                   <span className="material-symbols-outlined" style={{ fontSize: 14, color: '#EF4444', fontVariationSettings: "'FILL' 1" }}>favorite</span>
-                                  {Number(m.likesCount).toLocaleString()} likes
+                                  {Number(p.likesCount || 0).toLocaleString()} likes
                                 </span>
                                 <span style={{ padding: '2px 6px', borderRadius: '9999px', backgroundColor: '#FEF3C7', color: '#B45309', fontWeight: 700 }}>
-                                  {m.tag || 'Campus Humor'}
+                                  {p.tag || p.category || 'Campus Feed'}
                                 </span>
                               </div>
                             </div>
@@ -1719,7 +1720,7 @@ export default function Profile() {
 
                       <div style={{ paddingTop: '0.5rem', textAlign: 'center' }}>
                         <Link
-                          to="/memes"
+                          to="/feed"
                           style={{
                             fontSize: '0.75rem',
                             fontWeight: 700,
@@ -1730,7 +1731,7 @@ export default function Profile() {
                             gap: 4,
                           }}
                         >
-                          <span>Explore all campus memes in MemeZone</span>
+                          <span>Explore all campus updates in Feed</span>
                           <span className="material-symbols-outlined" style={{ fontSize: 16 }}>arrow_forward</span>
                         </Link>
                       </div>
@@ -1859,22 +1860,22 @@ export default function Profile() {
                       <h3 style={{ fontSize: '0.75rem', fontWeight: 800, color: '#111827', letterSpacing: '0.05em', margin: 0, textTransform: 'uppercase' }}>
                         {isTeacher
                           ? `FACULTY AUDIT ADVISORY • ${user?.department?.toUpperCase() || 'COMPUTER ENGINEERING'}`
-                          : `TOP CAMPUS HUMOR BY ${user?.name?.split(' ')[0]?.toUpperCase() || 'SCHOLAR'}`}
+                          : `RECENT FEED HIGHLIGHTS BY ${user?.name?.split(' ')[0]?.toUpperCase() || 'SCHOLAR'}`}
                       </h3>
                     </div>
 
-                    <Link to="/memes" style={{ fontSize: '0.75rem', fontWeight: 700, color: '#111827', textDecoration: 'none' }}>
-                      Explore Memes →
+                    <Link to="/feed" style={{ fontSize: '0.75rem', fontWeight: 700, color: '#111827', textDecoration: 'none' }}>
+                      Explore Feed →
                     </Link>
                   </div>
 
-                  {memesCount === 0 && userMemesList.length === 0 ? (
+                  {feedCount === 0 && userFeedList.length === 0 ? (
                     <div style={{ padding: '1.5rem 1rem', borderRadius: '12px', backgroundColor: '#F9FAFB', border: '1px dashed #E5E7EB', textAlign: 'center' }}>
                       <p style={{ fontSize: '0.8125rem', color: '#6B7280', margin: '0 0 0.75rem' }}>
-                        No campus jokes or memes posted yet. Share your funniest collegiate moments in MemeZone to be featured here!
+                        No feed posts shared yet. Share your academic results, project milestones, or updates in Campus Feed!
                       </p>
                       <Link
-                        to="/memes"
+                        to="/feed"
                         style={{
                           padding: '0.4rem 0.875rem',
                           borderRadius: '8px',
@@ -1890,7 +1891,7 @@ export default function Profile() {
                         className="hover-lift"
                       >
                         <span className="material-symbols-outlined" style={{ fontSize: 15 }}>add</span>
-                        <span>Post First Meme</span>
+                        <span>Create First Feed Post</span>
                       </Link>
                     </div>
                   ) : (
@@ -1907,16 +1908,16 @@ export default function Profile() {
                         }}
                         className="hover-lift"
                       >
-                        <p style={{ fontSize: '0.8125rem', color: '#111827', fontStyle: 'italic', lineHeight: 1.5, margin: '0 0 1rem' }}>
-                          &ldquo;When the recursive function actually terminates without a stack overflow on the 11:59 PM submission.&rdquo;
+                        <p style={{ fontSize: '0.8125rem', color: '#111827', lineHeight: 1.5, margin: '0 0 1rem' }}>
+                          &ldquo;Cleared Semester 7 with 9.2 SGPA! Grateful for all the Algorithms &amp; DBMS study sessions.&rdquo;
                         </p>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.6875rem', borderTop: '1px solid #E5E7EB', paddingTop: '0.5rem' }}>
                           <span style={{ fontWeight: 700, color: '#111827', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                             <span className="material-symbols-outlined" style={{ fontSize: 14, color: '#EF4444', fontVariationSettings: "'FILL' 1" }}>favorite</span>
-                            4.2k likes
+                            242 likes
                           </span>
                           <span style={{ padding: '2px 6px', borderRadius: '9999px', backgroundColor: '#FEF3C7', color: '#B45309', fontWeight: 700 }}>
-                            Meme of the Day #42
+                            Featured Feed Post
                           </span>
                         </div>
                       </div>
@@ -1933,16 +1934,16 @@ export default function Profile() {
                         }}
                         className="hover-lift"
                       >
-                        <p style={{ fontSize: '0.8125rem', color: '#111827', fontStyle: 'italic', lineHeight: 1.5, margin: '0 0 1rem' }}>
-                          &ldquo;Prof: &lsquo;The midterm is quite straightforward.&rsquo; The midterm: Prove P != NP using only Bellman-Ford and a compass.&rdquo;
+                        <p style={{ fontSize: '0.8125rem', color: '#111827', lineHeight: 1.5, margin: '0 0 1rem' }}>
+                          &ldquo;Placed 1st at the Campus Hackathon with our AI study guide &amp; compiler project!&rdquo;
                         </p>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.6875rem', borderTop: '1px solid #E5E7EB', paddingTop: '0.5rem' }}>
                           <span style={{ fontWeight: 700, color: '#111827', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                             <span className="material-symbols-outlined" style={{ fontSize: 14, color: '#EF4444', fontVariationSettings: "'FILL' 1" }}>favorite</span>
-                            3.9k likes
+                            189 likes
                           </span>
                           <span style={{ padding: '2px 6px', borderRadius: '4px', backgroundColor: '#E5E7EB', color: '#111827', fontWeight: 600 }}>
-                            Stanford CS Subfeed
+                            Campus Feed
                           </span>
                         </div>
                       </div>

@@ -3,16 +3,41 @@ const router = express.Router();
 const path = require('path');
 const fs = require('fs');
 const multer = require('multer');
+const mongoose = require('mongoose');
 const Note = require('../models/Note');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
 const { authentication, protect, teacherOnly } = require('../middleware/auth');
-const jwt = require('jsonwebtoken');
 
 // Ensure uploads/notes directory exists
 const uploadDir = path.join(__dirname, '..', 'uploads', 'notes');
 if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
+}
+
+// Local JSON fallback store when MongoDB is unavailable
+const fallbackNotesPath = path.join(__dirname, '..', 'data', 'notes.json');
+
+function readFallbackNotes() {
+  try {
+    if (fs.existsSync(fallbackNotesPath)) {
+      const data = JSON.parse(fs.readFileSync(fallbackNotesPath, 'utf8'));
+      if (Array.isArray(data)) return data;
+    }
+  } catch (e) {}
+  return [];
+}
+
+function writeFallbackNotes(notes) {
+  try {
+    const dir = path.dirname(fallbackNotesPath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(fallbackNotesPath, JSON.stringify(notes, null, 2), 'utf8');
+  } catch (e) {}
+}
+
+function isDbConnected() {
+  return mongoose.connection.readyState === 1;
 }
 
 // Multer storage configuration for PDF files
@@ -39,29 +64,38 @@ const upload = multer({
   },
 });
 
-// Helper to check user from token optionally
-const getOptionalUser = async (req) => {
-  try {
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.split(' ')[1];
-      if (token && token !== 'demo-token') {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        return await User.findById(decoded.id);
-      }
-    }
-  } catch (e) {}
-  return null;
-};
-
 // GET all notes with role-based filtering:
 // - Teachers can view all notes
 // - Regular students can view all verified notes + their own uploaded pending/rejected notes
 router.get('/', authentication, async (req, res) => {
   try {
-    const { course, verified, search, page = 1, limit = 50 } = req.query;
+    const { course, verified, search, page = 1, limit = 100 } = req.query;
     const user = req.user;
     const isTeacher = user && user.role === 'teacher';
+
+    if (!isDbConnected()) {
+      let notes = readFallbackNotes();
+      if (course && course !== 'all') {
+        notes = notes.filter((n) => n.course === course);
+      }
+      if (search) {
+        const q = String(search).toLowerCase();
+        notes = notes.filter(
+          (n) =>
+            (n.title || '').toLowerCase().includes(q) ||
+            (n.subject || '').toLowerCase().includes(q) ||
+            (n.professor || '').toLowerCase().includes(q)
+        );
+      }
+      if (!isTeacher) {
+        const uid = String(user?._id || '');
+        notes = notes.filter((n) => n.verified || String(n.author?._id || n.author || '') === uid);
+      } else {
+        if (verified === 'true') notes = notes.filter((n) => n.verified);
+        if (verified === 'false') notes = notes.filter((n) => !n.verified);
+      }
+      return res.json({ notes, total: notes.length, pages: 1 });
+    }
 
     const query = {};
     if (course && course !== 'all') query.course = course;
@@ -69,7 +103,6 @@ router.get('/', authentication, async (req, res) => {
 
     if (!isTeacher) {
       if (user) {
-        // Verified notes OR notes uploaded by this student
         query.$or = [{ verified: true }, { author: user._id }];
       } else {
         query.verified = true;
@@ -94,6 +127,11 @@ router.get('/', authentication, async (req, res) => {
 // GET audit queue for teachers (pending/non-verified notes)
 router.get('/audit-queue', protect, teacherOnly, async (req, res) => {
   try {
+    if (!isDbConnected()) {
+      const notes = readFallbackNotes().filter((n) => !n.verified || n.status === 'pending');
+      return res.json(notes);
+    }
+
     const notes = await Note.find({ verified: false })
       .populate('author', 'name university email')
       .sort({ createdAt: -1 });
@@ -103,7 +141,7 @@ router.get('/audit-queue', protect, teacherOnly, async (req, res) => {
   }
 });
 
-// POST new note (defaults to verified: false for students)
+// POST new note (defaults to verified: false for students; sent to teacher for verification)
 router.post('/', protect, upload.single('file'), async (req, res) => {
   try {
     const {
@@ -119,6 +157,10 @@ router.post('/', protect, upload.single('file'), async (req, res) => {
       fileName: customName,
       fileSize: customSize,
     } = req.body;
+
+    if (!req.file && !customUrl) {
+      return res.status(400).json({ message: 'Please attach a valid PDF file.' });
+    }
 
     let fileUrl = customUrl || '';
     let fileName = customName || '';
@@ -139,6 +181,42 @@ router.post('/', protect, upload.single('file'), async (req, res) => {
 
     const isTeacher = req.user.role === 'teacher';
 
+    if (!isDbConnected()) {
+      const notes = readFallbackNotes();
+      const newNote = {
+        _id: 'note-' + Date.now(),
+        title: title || 'Untitled Study Guide',
+        description: description || '',
+        course: course || 'General',
+        subject: subject || '',
+        university: university || req.user.university || 'University',
+        professor: professor || '',
+        author: {
+          _id: req.user._id,
+          name: req.user.name,
+          university: req.user.university,
+          role: req.user.role,
+          email: req.user.email,
+        },
+        fileUrl,
+        fileName,
+        fileSize,
+        downloads: 0,
+        rating: 5.0,
+        ratingCount: 1,
+        tags: parsedTags,
+        pages: Number(pages) || 1,
+        verified: isTeacher,
+        status: isTeacher ? 'approved' : 'pending',
+        reviewFeedback: '',
+        annotations: [],
+        createdAt: new Date().toISOString(),
+      };
+      notes.unshift(newNote);
+      writeFallbackNotes(notes);
+      return res.status(201).json(newNote);
+    }
+
     const note = await Note.create({
       title: title || 'Untitled Study Guide',
       description: description || '',
@@ -156,42 +234,92 @@ router.post('/', protect, upload.single('file'), async (req, res) => {
       status: isTeacher ? 'approved' : 'pending',
     });
 
-    // Increment author's uploaded notes count and award XP (+20 XP)
     await User.findByIdAndUpdate(req.user._id, {
-      $inc: { notesUploaded: 1, xp: 20 },
+      $inc: { notesUploaded: 1, vaultCount: 1, xp: 20 },
     });
 
-    await note.populate('author', 'name university role');
+    // Notify teachers when a student submits notes for verification
+    if (!isTeacher) {
+      const teachers = await User.find({ role: 'teacher' }).select('_id').limit(20);
+      await Promise.all(
+        teachers.map((t) =>
+          Notification.create({
+            user: t._id,
+            title: 'New Student Note Awaiting Audit 📄',
+            message: `${req.user.name} submitted "${note.title}" (${note.course}) for verification.`,
+            type: 'note',
+            link: '/notes-verification',
+          }).catch(() => {})
+        )
+      );
+    }
+
+    await note.populate('author', 'name university role email');
     res.status(201).json(note);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 });
 
-// PUT update note (teacher editing or student resubmitting)
+// PUT update note (teacher editing or student resubmitting with optional new PDF)
 router.put('/:id', protect, upload.single('file'), async (req, res) => {
   try {
+    const { title, description, course, subject, professor, pages, tags, resubmit } = req.body;
+    const isTeacher = req.user.role === 'teacher';
+
+    if (!isDbConnected()) {
+      const notes = readFallbackNotes();
+      const idx = notes.findIndex((n) => String(n._id) === String(req.params.id));
+      if (idx === -1) return res.status(404).json({ message: 'Note not found' });
+      const note = notes[idx];
+      const isAuthor = String(note.author?._id || note.author || '') === String(req.user._id);
+      if (!isAuthor && !isTeacher) {
+        return res.status(403).json({ message: 'Not authorized to edit this note' });
+      }
+      if (title) note.title = title;
+      if (description !== undefined) note.description = description;
+      if (course) note.course = course;
+      if (subject !== undefined) note.subject = subject;
+      if (professor !== undefined) note.professor = professor;
+      if (pages) note.pages = Number(pages);
+      if (tags !== undefined) {
+        note.tags = Array.isArray(tags)
+          ? tags
+          : String(tags).split(',').map((t) => t.trim()).filter(Boolean);
+      }
+      if (req.file) {
+        note.fileUrl = `/uploads/notes/${req.file.filename}`;
+        note.fileName = req.file.originalname;
+        note.fileSize = `${(req.file.size / (1024 * 1024)).toFixed(2)} MB`;
+      }
+      if (resubmit === 'true' || resubmit === true || (!isTeacher && note.status === 'rejected')) {
+        note.status = 'pending';
+        note.verified = false;
+        note.reviewFeedback = '';
+      }
+      notes[idx] = note;
+      writeFallbackNotes(notes);
+      return res.json(note);
+    }
+
     const note = await Note.findById(req.params.id);
     if (!note) return res.status(404).json({ message: 'Note not found' });
 
     const isAuthor = note.author && note.author.toString() === req.user._id.toString();
-    const isTeacher = req.user.role === 'teacher';
     if (!isAuthor && !isTeacher) {
       return res.status(403).json({ message: 'Not authorized to edit this note' });
     }
 
-    const { title, description, course, subject, professor, pages, tags, resubmit } = req.body;
-
     if (title) note.title = title;
     if (description !== undefined) note.description = description;
     if (course) note.course = course;
-    if (subject) note.subject = subject;
+    if (subject !== undefined) note.subject = subject;
     if (professor !== undefined) note.professor = professor;
     if (pages) note.pages = Number(pages);
-    if (tags) {
+    if (tags !== undefined) {
       note.tags = Array.isArray(tags)
         ? tags
-        : tags.split(',').map((t) => t.trim()).filter(Boolean);
+        : String(tags).split(',').map((t) => t.trim()).filter(Boolean);
     }
 
     if (req.file) {
@@ -200,15 +328,14 @@ router.put('/:id', protect, upload.single('file'), async (req, res) => {
       note.fileSize = `${(req.file.size / (1024 * 1024)).toFixed(2)} MB`;
     }
 
-    // If student is resubmitting a rejected note
-    if (resubmit || (!isTeacher && note.status === 'rejected')) {
+    if (resubmit === 'true' || resubmit === true || (!isTeacher && note.status === 'rejected')) {
       note.status = 'pending';
       note.verified = false;
       note.reviewFeedback = '';
     }
 
     await note.save();
-    await note.populate('author', 'name university role');
+    await note.populate('author', 'name university role email');
     res.json(note);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -218,6 +345,21 @@ router.put('/:id', protect, upload.single('file'), async (req, res) => {
 // POST verify note (Accept - Teachers only)
 router.post('/:id/verify', protect, teacherOnly, async (req, res) => {
   try {
+    if (!isDbConnected()) {
+      const notes = readFallbackNotes();
+      const idx = notes.findIndex((n) => String(n._id) === String(req.params.id));
+      if (idx === -1) return res.status(404).json({ message: 'Note not found' });
+      notes[idx] = {
+        ...notes[idx],
+        verified: true,
+        status: 'approved',
+        verifiedBy: req.user._id,
+        reviewFeedback: '',
+      };
+      writeFallbackNotes(notes);
+      return res.json(notes[idx]);
+    }
+
     const note = await Note.findByIdAndUpdate(
       req.params.id,
       {
@@ -227,11 +369,10 @@ router.post('/:id/verify', protect, teacherOnly, async (req, res) => {
         reviewFeedback: '',
       },
       { new: true }
-    ).populate('author', 'name email');
+    ).populate('author', 'name email university role');
 
     if (!note) return res.status(404).json({ message: 'Note not found' });
 
-    // Send notification to author student
     if (note.author) {
       await Notification.create({
         user: note.author._id,
@@ -257,6 +398,22 @@ router.post('/:id/reject', protect, teacherOnly, async (req, res) => {
       annotatedPreview = '',
     } = req.body;
 
+    if (!isDbConnected()) {
+      const notes = readFallbackNotes();
+      const idx = notes.findIndex((n) => String(n._id) === String(req.params.id));
+      if (idx === -1) return res.status(404).json({ message: 'Note not found' });
+      notes[idx] = {
+        ...notes[idx],
+        verified: false,
+        status: 'rejected',
+        reviewFeedback: reason,
+        annotations: Array.isArray(annotations) ? annotations : [],
+        annotatedPreview: annotatedPreview || '',
+      };
+      writeFallbackNotes(notes);
+      return res.json(notes[idx]);
+    }
+
     const note = await Note.findByIdAndUpdate(
       req.params.id,
       {
@@ -267,11 +424,10 @@ router.post('/:id/reject', protect, teacherOnly, async (req, res) => {
         annotatedPreview: annotatedPreview || '',
       },
       { new: true }
-    ).populate('author', 'name email');
+    ).populate('author', 'name email university role');
 
     if (!note) return res.status(404).json({ message: 'Note not found' });
 
-    // Send notification to author student so they can see teacher markup and resubmit
     if (note.author) {
       await Notification.create({
         user: note.author._id,
@@ -291,6 +447,25 @@ router.post('/:id/reject', protect, teacherOnly, async (req, res) => {
 // DELETE note by ID
 router.delete('/:id', protect, async (req, res) => {
   try {
+    if (!isDbConnected()) {
+      const notes = readFallbackNotes();
+      const note = notes.find((n) => String(n._id) === String(req.params.id));
+      if (!note) return res.status(404).json({ message: 'Note not found' });
+      const isAuthor = String(note.author?._id || note.author || '') === String(req.user._id);
+      const isTeacher = req.user.role === 'teacher';
+      if (!isAuthor && !isTeacher) {
+        return res.status(403).json({ message: 'Not authorized to delete this note' });
+      }
+      if (note.fileUrl && note.fileUrl.startsWith('/uploads/notes/')) {
+        const diskPath = path.join(__dirname, '..', note.fileUrl);
+        if (fs.existsSync(diskPath)) {
+          try { fs.unlinkSync(diskPath); } catch (e) {}
+        }
+      }
+      writeFallbackNotes(notes.filter((n) => String(n._id) !== String(req.params.id)));
+      return res.json({ success: true, message: 'Note deleted successfully', id: req.params.id });
+    }
+
     const note = await Note.findById(req.params.id);
     if (!note) {
       return res.status(404).json({ message: 'Note not found' });
@@ -315,7 +490,7 @@ router.delete('/:id', protect, async (req, res) => {
 
     if (note.author) {
       await User.findByIdAndUpdate(note.author, {
-        $inc: { notesUploaded: -1 },
+        $inc: { notesUploaded: -1, vaultCount: -1 },
       });
     }
 
@@ -328,6 +503,15 @@ router.delete('/:id', protect, async (req, res) => {
 // Increment download counter
 router.post('/:id/download', authentication, async (req, res) => {
   try {
+    if (!isDbConnected()) {
+      const notes = readFallbackNotes();
+      const idx = notes.findIndex((n) => String(n._id) === String(req.params.id));
+      if (idx === -1) return res.status(404).json({ message: 'Note not found' });
+      notes[idx].downloads = (notes[idx].downloads || 0) + 1;
+      writeFallbackNotes(notes);
+      return res.json({ downloads: notes[idx].downloads, fileUrl: notes[idx].fileUrl });
+    }
+
     const note = await Note.findByIdAndUpdate(
       req.params.id,
       { $inc: { downloads: 1 } },
@@ -340,9 +524,49 @@ router.post('/:id/download', authentication, async (req, res) => {
   }
 });
 
+// Serve the exact uploaded PDF file (inline view or download attachment)
+router.get('/:id/file', async (req, res) => {
+  try {
+    let note = null;
+    if (!isDbConnected()) {
+      note = readFallbackNotes().find((n) => String(n._id) === String(req.params.id));
+    } else if (mongoose.Types.ObjectId.isValid(req.params.id)) {
+      note = await Note.findById(req.params.id);
+    }
+
+    if (!note || !note.fileUrl || !note.fileUrl.startsWith('/uploads/notes/')) {
+      return res.status(404).json({ message: 'Uploaded PDF file not found' });
+    }
+
+    const safeFile = path.basename(note.fileUrl);
+    const diskPath = path.join(uploadDir, safeFile);
+    if (!fs.existsSync(diskPath)) {
+      return res.status(404).json({ message: 'PDF file is missing on server disk' });
+    }
+
+    const downloadName = (note.fileName || safeFile).replace(/"/g, '');
+    const isDownload = req.query.download === '1' || req.query.download === 'true';
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `${isDownload ? 'attachment' : 'inline'}; filename="${downloadName}"`
+    );
+    res.sendFile(diskPath);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
 // GET single note
 router.get('/:id', authentication, async (req, res) => {
   try {
+    if (!isDbConnected()) {
+      const note = readFallbackNotes().find((n) => String(n._id) === String(req.params.id));
+      if (!note) return res.status(404).json({ message: 'Note not found' });
+      return res.json(note);
+    }
+
     const note = await Note.findById(req.params.id).populate('author', 'name university role');
     if (!note) return res.status(404).json({ message: 'Note not found' });
     res.json(note);

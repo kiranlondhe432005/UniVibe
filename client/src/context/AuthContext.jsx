@@ -1,18 +1,13 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { DEFAULT_UNIVERSITY } from '../data/universities';
+import { getLocalDateStr, getEffectiveStreak, computeNextStreak } from '../utils/streak';
 
 const AuthContext = createContext();
 const API = 'http://localhost:5000/api';
 const THIRTY_DAYS_SEC = 30 * 24 * 60 * 60; // 1 month in seconds
 
-const getTodayDateStr = () => {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
+const getTodayDateStr = () => getLocalDateStr();
 
 const toBase64Url = (obj) => {
   const json = JSON.stringify(obj);
@@ -78,12 +73,12 @@ export const defaultStudentUser = {
   cgpa: '8.85',
   gpa: 3.85,
   xp: 380,
-  streak: 5,
+  streak: 0,
   lastProblemSolvedDate: '',
   vaultCount: 4,
   notesUploaded: 4,
   notesAudited: 0,
-  memesCount: 2,
+  feedCount: 2,
   eventsCount: 3,
   discussionsCount: 2,
   problemsSolved: 6,
@@ -120,7 +115,7 @@ export const defaultTeacherUser = {
   vaultCount: 25,
   notesUploaded: 25,
   notesAudited: 18,
-  memesCount: 0,
+  feedCount: 0,
   eventsCount: 8,
   discussionsCount: 14,
   problemsSolved: 40,
@@ -179,7 +174,7 @@ export const getUsersDb = () => {
       vaultCount: 0,
       notesUploaded: 0,
       notesAudited: 0,
-      memesCount: 0,
+      feedCount: 0,
       eventsCount: 0,
       discussionsCount: 0,
       problemsSolved: 0,
@@ -216,7 +211,7 @@ export const getUsersDb = () => {
       vaultCount: 15,
       notesUploaded: 15,
       notesAudited: 12,
-      memesCount: 0,
+      feedCount: 0,
       eventsCount: 6,
       discussionsCount: 10,
       problemsSolved: 20,
@@ -273,7 +268,10 @@ export function AuthProvider({ children }) {
       try {
         const parsed = JSON.parse(saved);
         if (parsed && parsed.email) {
-          return parsed;
+          return {
+            ...parsed,
+            streak: getEffectiveStreak(parsed.streak, parsed.lastProblemSolvedDate),
+          };
         }
       } catch (e) {}
     }
@@ -533,7 +531,7 @@ export function AuthProvider({ children }) {
         updates.xp = (Number(prev.xp) || 0) + 20;
       } else if (statName === 'vaultCount') {
         updates.notesUploaded = Math.max(0, (Number(prev.notesUploaded) || 0) + amount);
-      } else if (statName === 'memesCount') {
+      } else if (statName === 'feedCount') {
         updates.xp = (Number(prev.xp) || 0) + 10;
       } else if (statName === 'discussionsCount') {
         updates.xp = (Number(prev.xp) || 0) + 10;
@@ -551,7 +549,7 @@ export function AuthProvider({ children }) {
         const typeMap = {
           notesUploaded: 'note',
           vaultCount: 'note',
-          memesCount: 'meme',
+          feedCount: 'feed',
           discussionsCount: 'discussion',
         };
         const activityType = typeMap[statName];
@@ -569,10 +567,27 @@ export function AuthProvider({ children }) {
     });
   };
 
-  // CodeArena problem solved increment
-  const markProblemSolved = (problemId, xpEarned = 10) => {
+  // CodeArena problem solved increment & daily streak engine
+  const markProblemSolved = (problemId, xpEarned = 10, serverStats = null) => {
     setUser((prev) => {
       if (!prev) return prev;
+
+      if (serverStats) {
+        const updated = {
+          ...prev,
+          problemsSolved: serverStats.problemsSolved ?? prev.problemsSolved,
+          xp: serverStats.xp ?? prev.xp,
+          streak: serverStats.streak ?? prev.streak,
+          lastProblemSolvedDate: serverStats.lastProblemSolvedDate ?? prev.lastProblemSolvedDate,
+          solvedProblems: Array.isArray(serverStats.solvedProblems)
+            ? serverStats.solvedProblems
+            : prev.solvedProblems,
+        };
+        localStorage.setItem('uvUser', JSON.stringify(updated));
+        saveUserToDb(updated);
+        return updated;
+      }
+
       const solvedList = Array.isArray(prev.solvedProblems) ? [...prev.solvedProblems] : [];
       const numId = Number(problemId);
       const isNew = !solvedList.includes(numId);
@@ -582,20 +597,14 @@ export function AuthProvider({ children }) {
       }
 
       const today = getTodayDateStr();
-      let newStreak = Number(prev.streak) || 0;
-      let lastDate = prev.lastProblemSolvedDate || '';
-
-      if (lastDate !== today) {
-        newStreak += 1;
-        lastDate = today;
-      }
+      const nextStreak = computeNextStreak(prev.streak, prev.lastProblemSolvedDate, today);
 
       const updated = {
         ...prev,
         problemsSolved: (Number(prev.problemsSolved) || 0) + (isNew ? 1 : 0),
         xp: (Number(prev.xp) || 0) + (isNew ? xpEarned : 0),
-        streak: newStreak,
-        lastProblemSolvedDate: lastDate,
+        streak: nextStreak.streak,
+        lastProblemSolvedDate: nextStreak.lastProblemSolvedDate,
         solvedProblems: solvedList,
       };
 
@@ -733,7 +742,7 @@ export function AuthProvider({ children }) {
       vaultCount: 0,
       notesUploaded: 0,
       notesAudited: 0,
-      memesCount: 0,
+      feedCount: 0,
       eventsCount: 0,
       discussionsCount: 0,
       problemsSolved: 0,

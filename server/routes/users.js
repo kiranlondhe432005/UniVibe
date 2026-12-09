@@ -6,6 +6,7 @@ const Note = require('../models/Note');
 const Notification = require('../models/Notification');
 const { authentication } = require('../middleware/auth');
 const { fallbackUsers, findFallbackById } = require('../utils/fallbackUsers');
+const { computeNextStreak, getLocalDateStr } = require('../utils/streak');
 
 // Leaderboard
 router.get('/leaderboard', authentication, async (req, res) => {
@@ -86,7 +87,7 @@ router.get('/search', authentication, async (req, res) => {
   }
 });
 
-// Update stats (solve problem, post meme, etc.)
+// Update stats (solve problem, post to feed, etc.)
 router.post('/activity', authentication, async (req, res) => {
   try {
     if (mongoose.connection.readyState !== 1) {
@@ -95,20 +96,25 @@ router.post('/activity', authentication, async (req, res) => {
 
     const { type, problemId, xp = 10 } = req.body;
     const update = {};
-    const today = new Date().toISOString().split('T')[0];
+    const today = getLocalDateStr();
 
     if (type === 'problem') {
-      update.$inc = { problemsSolved: 1, xp: Number(xp) || 10 };
-      if (problemId) {
-        update.$addToSet = { solvedProblems: Number(problemId) };
-      }
       const userDoc = await User.findById(req.user._id);
-      if (userDoc && userDoc.lastProblemSolvedDate !== today) {
-        update.streak = (userDoc.streak || 0) + 1;
-        update.lastProblemSolvedDate = today;
+      const alreadySolved =
+        problemId && Array.isArray(userDoc?.solvedProblems) && userDoc.solvedProblems.includes(Number(problemId));
+      if (!alreadySolved) {
+        update.$inc = { problemsSolved: 1, xp: Number(xp) || 10 };
+        if (problemId) {
+          update.$addToSet = { solvedProblems: Number(problemId) };
+        }
       }
-    } else if (type === 'meme') {
-      update.$inc = { memesCount: 1, xp: 10 };
+      if (userDoc) {
+        const nextStreak = computeNextStreak(userDoc.streak, userDoc.lastProblemSolvedDate, today);
+        update.streak = nextStreak.streak;
+        update.lastProblemSolvedDate = nextStreak.lastProblemSolvedDate;
+      }
+    } else if (type === 'feed') {
+      update.$inc = { feedCount: 1, xp: 10 };
     } else if (type === 'discussion') {
       update.$inc = { discussionsCount: 1, xp: 10 };
     } else if (type === 'note') {

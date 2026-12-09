@@ -485,7 +485,7 @@ export default function Topbar({ onSearch }) {
                 Upload Notes
               </Link>
               <Link
-                to="/memes"
+                to="/feed"
                 onClick={() => setShowQuickMenu(false)}
                 style={{
                   display: 'flex',
@@ -499,9 +499,9 @@ export default function Topbar({ onSearch }) {
                 }}
               >
                 <span className="material-symbols-outlined" style={{ fontSize: 18, color: '#EA580C' }}>
-                  sentiment_satisfied
+                  dynamic_feed
                 </span>
-                Post Meme
+                Post to Feed
               </Link>
               <Link
                 to="/events"

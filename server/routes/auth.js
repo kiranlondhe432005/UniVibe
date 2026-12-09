@@ -9,6 +9,7 @@ const {
   createFallbackUser,
   verifyFallbackPassword,
 } = require('../utils/fallbackUsers');
+const { getEffectiveStreak, getLocalDateStr } = require('../utils/streak');
 
 const JWT_EXPIRY = process.env.JWT_EXPIRES_IN || '30d'; // 1 month expiry
 
@@ -52,13 +53,14 @@ const formatUserResponse = (user) => ({
   gpa: user.gpa !== undefined ? user.gpa : 0,
   verified: user.verified,
   xp: user.xp || 0,
-  streak: user.streak || 0,
+  streak: getEffectiveStreak(user.streak, user.lastProblemSolvedDate),
+  lastProblemSolvedDate: user.lastProblemSolvedDate || '',
   consecutiveDays: user.consecutiveDays || 0,
   lastActiveDate: user.lastActiveDate || '',
   notesUploaded: user.notesUploaded || 0,
   notesAudited: user.notesAudited || 0,
   vaultCount: user.vaultCount || user.notesUploaded || 0,
-  memesCount: user.memesCount || 0,
+  feedCount: user.feedCount || 0,
   eventsCount: user.eventsCount || 0,
   discussionsCount: user.discussionsCount || 0,
   problemsSolved: user.problemsSolved || 0,
@@ -92,7 +94,7 @@ router.post('/register', async (req, res) => {
     }
 
     const cleanEmail = String(email).trim().toLowerCase();
-    const today = new Date().toISOString().split('T')[0];
+    const today = getLocalDateStr();
     const resolvedRole = role === 'teacher' ? 'teacher' : 'student';
     const resolvedUni = university || 'Savitribai Phule Pune University (SPPU), Pune';
     const resolvedDept = department || 'Computer Engineering';
@@ -126,11 +128,12 @@ router.post('/register', async (req, res) => {
       gpa: 0,
       xp: 0,
       streak: 0,
+      lastProblemSolvedDate: '',
       consecutiveDays: 1,
       lastActiveDate: today,
       notesUploaded: 0,
       vaultCount: 0,
-      memesCount: 0,
+      feedCount: 0,
       discussionsCount: 0,
       problemsSolved: 0,
       solvedProblems: [],
@@ -179,6 +182,10 @@ router.post('/login', async (req, res) => {
         return res.status(401).json({ message: 'Invalid credentials or account not registered' });
       }
       user.lastActive = Date.now();
+      const effectiveStreak = getEffectiveStreak(user.streak, user.lastProblemSolvedDate);
+      if (effectiveStreak !== user.streak) {
+        user.streak = effectiveStreak;
+      }
       await user.save();
     } else {
       user = findFallbackByEmail(cleanEmail);

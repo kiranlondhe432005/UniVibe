@@ -4,7 +4,8 @@ import Sidebar from '../components/Sidebar';
 import Topbar from '../components/Topbar';
 import { useAuth, API } from '../context/AuthContext';
 import axios from 'axios';
-import { getStoredNotes, saveStoredNotes, filterNotesForUser } from '../data/notesStore';
+import { getStoredNotes, saveStoredNotes, filterNotesForUser, mergeServerAndLocalNotes } from '../data/notesStore';
+import { savePdfBlob, getPdfBlob, deletePdfBlob, resolveExactPdfUrl } from '../utils/pdfStorage';
 import PdfAnnotationStudio from '../components/PdfAnnotationStudio';
 
 export default function Notes() {
@@ -23,6 +24,7 @@ export default function Notes() {
   const [editNoteModal, setEditNoteModal] = useState(null); // Note object to edit
   const [viewAnnotationNote, setViewAnnotationNote] = useState(null); // For student to view teacher's markup
   const [teacherAnnotateNote, setTeacherAnnotateNote] = useState(null); // For teacher markup studio
+  const [viewPdfModal, setViewPdfModal] = useState(null); // { note, url } for opening exact uploaded PDF
   const [toastMessage, setToastMessage] = useState('');
   const [uploading, setUploading] = useState(false);
 
@@ -47,21 +49,16 @@ export default function Notes() {
     axios
       .get(`${API}/notes`)
       .then((r) => {
-        if (r.data?.notes?.length) {
+        if (Array.isArray(r.data?.notes)) {
           const serverNotes = r.data.notes;
           const local = getStoredNotes();
-          const merged = [...serverNotes];
-          local.forEach((ln) => {
-            if (!merged.some((m) => m._id === ln._id || m.title === ln.title)) {
-              merged.push(ln);
-            }
-          });
+          const merged = mergeServerAndLocalNotes(serverNotes, local);
           setAllNotes(merged);
           saveStoredNotes(merged);
         }
       })
       .catch(() => {});
-  }, []);
+  }, [user?._id]);
 
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -99,6 +96,27 @@ export default function Notes() {
     }
   };
 
+  const handleOpenPdf = async (note) => {
+    const url = await resolveExactPdfUrl(note);
+    if (url) {
+      setViewPdfModal({ note, url });
+      return;
+    }
+    // Fallback for seeded demo notes without attached binary PDF
+    setViewAnnotationNote(note);
+  };
+
+  const triggerBlobDownload = (blob, filename) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   const handleDownload = async (note) => {
     try {
       await axios.post(`${API}/notes/${note._id}/download`).catch(() => {});
@@ -110,31 +128,55 @@ export default function Notes() {
     setAllNotes(updated);
     saveStoredNotes(updated);
 
-    if (note.fileUrl && note.fileUrl !== '#') {
-      const targetUrl = note.fileUrl.startsWith('/uploads')
-        ? `http://localhost:5000${note.fileUrl}`
-        : note.fileUrl;
+    const downloadName = note.fileName || `${note.title || 'notes'}.pdf`;
+
+    // 1. Download exact PDF from backend server
+    if (note.fileUrl && note.fileUrl.startsWith('/uploads')) {
+      try {
+        const resp = await fetch(`http://localhost:5000/api/notes/${note._id}/file?download=1`);
+        if (!resp.ok) {
+          const directResp = await fetch(`http://localhost:5000${note.fileUrl}`);
+          if (directResp.ok) {
+            const blob = await directResp.blob();
+            triggerBlobDownload(blob, downloadName);
+            showToast(`📥 Downloaded "${downloadName}"`);
+            return;
+          }
+        } else {
+          const blob = await resp.blob();
+          triggerBlobDownload(blob, downloadName);
+          showToast(`📥 Downloaded "${downloadName}"`);
+          return;
+        }
+      } catch (e) {}
+    }
+
+    // 2. Download exact PDF from IndexedDB (if uploaded offline)
+    const idbBlob = await getPdfBlob(note._id);
+    if (idbBlob) {
+      triggerBlobDownload(idbBlob, downloadName);
+      showToast(`📥 Downloaded "${downloadName}"`);
+      return;
+    }
+
+    // 3. Direct external URL if present
+    if (note.fileUrl && note.fileUrl !== '#' && !note.fileUrl.startsWith('blob:')) {
       const a = document.createElement('a');
-      a.href = targetUrl;
-      a.download = note.fileName || `${note.title}.pdf`;
+      a.href = note.fileUrl;
+      a.download = downloadName;
       a.target = '_blank';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      showToast(`📥 Downloading "${note.fileName || note.title}" (PDF)`);
-    } else {
-      const sampleContent = `%PDF-1.4\n% UniVibe Campus Vault Study Guide\nTitle: ${note.title}\nCourse: ${note.course} - ${note.subject}\nUniversity: ${note.university}\nVerified: ${note.verified ? 'Yes' : 'Pending Audit'}\n\n[Summary]\n${note.description}\n\nExported securely via UniVibe Collegiate Hub.`;
-      const blob = new Blob([sampleContent], { type: 'application/pdf' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${(note.fileName || note.title).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      showToast(`📥 Downloaded "${note.title}" (PDF)`);
+      showToast(`📥 Downloading "${downloadName}"`);
+      return;
     }
+
+    // 4. Seeded demo notes without attached binary file
+    const sampleContent = `%PDF-1.4\n% UniVibe Sample Study Guide\nTitle: ${note.title}\nCourse: ${note.course} - ${note.subject}\nUniversity: ${note.university}\nVerified: ${note.verified ? 'Yes' : 'Pending Audit'}\n\n[Summary]\n${note.description}`;
+    const blob = new Blob([sampleContent], { type: 'application/pdf' });
+    triggerBlobDownload(blob, downloadName.replace(/[^a-zA-Z0-9._-]/g, '_'));
+    showToast(`📥 Downloaded sample "${downloadName}"`);
   };
 
   const handleDeleteNote = async (id, title) => {
@@ -146,6 +188,7 @@ export default function Notes() {
       await axios.delete(`${API}/notes/${id}`).catch(() => {});
     } catch (e) {}
 
+    await deletePdfBlob(id);
     const updated = allNotes.filter((n) => n._id !== id);
     setAllNotes(updated);
     saveStoredNotes(updated);
@@ -165,7 +208,6 @@ export default function Notes() {
 
     try {
       let createdNote = null;
-      let fileUrl = '';
       const fileName = selectedFile.name;
       const fileSize = (selectedFile.size / (1024 * 1024)).toFixed(2) + ' MB';
 
@@ -179,23 +221,24 @@ export default function Notes() {
         formData.append('professor', newNote.professor);
         formData.append('pages', newNote.pages);
         formData.append('tags', newNote.tags);
-        formData.append('university', user?.university || 'Stanford University');
+        formData.append('university', user?.university || 'SPPU');
 
-        const res = await axios.post(`${API}/notes`, formData, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-        });
+        const res = await axios.post(`${API}/notes`, formData);
         if (res?.data?._id) {
           createdNote = res.data;
+          await savePdfBlob(createdNote._id, selectedFile);
         }
       } catch (uploadErr) {
-        fileUrl = URL.createObjectURL(selectedFile);
+        // Offline fallback: store actual PDF binary in IndexedDB
       }
 
       const isTeacher = user?.role === 'teacher';
 
       if (!createdNote) {
+        const offlineId = 'n-' + Date.now();
+        await savePdfBlob(offlineId, selectedFile);
         createdNote = {
-          _id: 'n-' + Date.now(),
+          _id: offlineId,
           title: newNote.title,
           description: newNote.description,
           course: newNote.course,
@@ -203,7 +246,7 @@ export default function Notes() {
           professor: newNote.professor,
           pages: Number(newNote.pages) || 12,
           tags: newNote.tags.split(',').map((t) => t.trim()).filter(Boolean),
-          university: user?.university || 'Stanford University',
+          university: user?.university || 'SPPU',
           downloads: 0,
           rating: 5.0,
           ratingCount: 1,
@@ -215,10 +258,10 @@ export default function Notes() {
             role: user?.role || 'student',
             university: user?.university || 'Savitribai Phule Pune University (SPPU)',
           },
-          fileUrl: fileUrl || '#',
+          fileUrl: '',
           fileName,
           fileSize,
-          isUserUploaded: true,
+          offlineOnly: true,
           createdAt: new Date().toISOString(),
         };
       }
@@ -228,13 +271,12 @@ export default function Notes() {
       saveStoredNotes(updated);
 
       incrementStat('notesUploaded', 1);
-      incrementStat('xp', 20);
 
       setShowUploadModal(false);
       showToast(
         isTeacher
           ? 'Vault PDF published & faculty verified!'
-          : 'PDF Study Guide submitted! Visible to you & faculty for audit (+20 XP).'
+          : 'PDF submitted to Teacher Verification Desk! It will appear publicly once approved (+20 XP).'
       );
 
       setNewNote({ title: '', description: '', course: 'CS204', subject: '', professor: '', tags: '', pages: 12 });
@@ -256,8 +298,33 @@ export default function Notes() {
     const isResubmit = !isTeacher && editNoteModal.status === 'rejected';
 
     try {
+      if (editNoteModal.newFile) {
+        await savePdfBlob(editNoteModal._id, editNoteModal.newFile);
+      }
+
+      let serverUpdated = null;
+      try {
+        const formData = new FormData();
+        formData.append('title', editNoteModal.title);
+        formData.append('course', editNoteModal.course);
+        formData.append('subject', editNoteModal.subject);
+        formData.append('professor', editNoteModal.professor || '');
+        formData.append('description', editNoteModal.description || '');
+        formData.append('pages', editNoteModal.pages || 1);
+        formData.append('tags', editNoteModal.tags || '');
+        formData.append('resubmit', String(isResubmit));
+        if (editNoteModal.newFile) {
+          formData.append('file', editNoteModal.newFile);
+        }
+        const res = await axios.put(`${API}/notes/${editNoteModal._id}`, formData);
+        if (res?.data?._id) {
+          serverUpdated = res.data;
+        }
+      } catch (e) {}
+
       const updatedList = allNotes.map((n) => {
         if (n._id === editNoteModal._id) {
+          if (serverUpdated) return serverUpdated;
           return {
             ...n,
             title: editNoteModal.title,
@@ -271,7 +338,6 @@ export default function Notes() {
               : editNoteModal.tags,
             fileName: editNoteModal.fileName || n.fileName,
             fileSize: editNoteModal.fileSize || n.fileSize,
-            fileUrl: editNoteModal.newFile ? URL.createObjectURL(editNoteModal.newFile) : n.fileUrl,
             status: isResubmit ? 'pending' : n.status,
             verified: isResubmit ? false : n.verified,
             reviewFeedback: isResubmit ? '' : n.reviewFeedback,
@@ -282,18 +348,6 @@ export default function Notes() {
 
       setAllNotes(updatedList);
       saveStoredNotes(updatedList);
-
-      // Async backend call
-      axios.put(`${API}/notes/${editNoteModal._id}`, {
-        title: editNoteModal.title,
-        course: editNoteModal.course,
-        subject: editNoteModal.subject,
-        professor: editNoteModal.professor,
-        description: editNoteModal.description,
-        pages: editNoteModal.pages,
-        tags: editNoteModal.tags,
-        resubmit: isResubmit,
-      }).catch(() => {});
 
       if (isResubmit) {
         showToast('📝 Note updated & resubmitted for faculty audit!');
@@ -376,7 +430,11 @@ export default function Notes() {
   // Filter notes for the current user
   const visibleNotes = filterNotesForUser(allNotes, user);
 
-  const courses = ['all', 'CS204', 'CS301', 'CS210', 'AI102', 'MATH201'];
+  const baseCourses = ['CS204', 'CS301', 'CS210', 'AI102', 'MATH201'];
+  const dynamicCourses = Array.from(
+    new Set(visibleNotes.map((n) => n.course).filter(Boolean))
+  );
+  const courses = ['all', ...Array.from(new Set([...baseCourses, ...dynamicCourses]))];
 
   const filtered = visibleNotes.filter((n) => {
     const matchesSearch =
@@ -390,7 +448,7 @@ export default function Notes() {
     if (filterMode === 'pending') matchesMode = !n.verified;
     if (filterMode === 'mine') {
       const uid = String(user?._id || '');
-      matchesMode = String(n.author?._id || n.author || '') === uid || n.isUserUploaded;
+      matchesMode = uid !== '' && String(n.author?._id || n.author || '') === uid;
     }
 
     return matchesSearch && matchesCourse && matchesMode;
@@ -499,7 +557,7 @@ export default function Notes() {
               ) : (
                 filtered.map((note) => {
                   const uid = String(user?._id || '');
-                  const isAuthor = String(note.author?._id || note.author || '') === uid || note.isUserUploaded;
+                  const isAuthor = uid !== '' && String(note.author?._id || note.author || '') === uid;
                   const isTeacher = user?.role === 'teacher';
                   const isRejected = note.status === 'rejected';
                   const isPending = !note.verified && note.status !== 'rejected';
@@ -656,14 +714,25 @@ export default function Notes() {
                             </span>
                           </div>
 
-                          <button
-                            onClick={() => handleDownload(note)}
-                            className="btn btn-primary btn-press"
-                            style={{ height: 32, fontSize: '0.75rem', padding: '0 0.75rem' }}
-                          >
-                            <span className="material-symbols-outlined" style={{ fontSize: 15 }}>download</span>
-                            Download PDF
-                          </button>
+                          <div style={{ display: 'flex', gap: '0.375rem' }}>
+                            <button
+                              onClick={() => handleOpenPdf(note)}
+                              className="btn btn-secondary btn-press"
+                              style={{ height: 32, fontSize: '0.75rem', padding: '0 0.65rem' }}
+                              title="Open exact PDF document"
+                            >
+                              <span className="material-symbols-outlined" style={{ fontSize: 15 }}>visibility</span>
+                              Open PDF
+                            </button>
+                            <button
+                              onClick={() => handleDownload(note)}
+                              className="btn btn-primary btn-press"
+                              style={{ height: 32, fontSize: '0.75rem', padding: '0 0.75rem' }}
+                            >
+                              <span className="material-symbols-outlined" style={{ fontSize: 15 }}>download</span>
+                              Download
+                            </button>
+                          </div>
                         </div>
 
                         {/* Student Edit / Resubmit button if rejected or pending */}
@@ -1066,6 +1135,65 @@ export default function Notes() {
           onApprove={(n) => handleVerifyNote(n._id, n.title)}
           readOnly={false}
         />
+      )}
+
+      {/* Exact Uploaded PDF Viewer Modal */}
+      {viewPdfModal && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.75)', backdropFilter: 'blur(6px)', zIndex: 999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
+          <div className="card anim-fade-in-up" style={{ width: '100%', maxWidth: 1120, height: 'calc(100vh - 32px)', display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', borderRadius: '16px', overflow: 'hidden', padding: 0 }}>
+            <div style={{ padding: '0.875rem 1.5rem', backgroundColor: '#0F172A', color: '#FFFFFF', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', minWidth: 0 }}>
+                <span className="material-symbols-outlined" style={{ color: '#EF4444', fontSize: 24 }}>picture_as_pdf</span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '1rem', fontWeight: 800, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {viewPdfModal.note.title}
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: '#94A3B8' }}>
+                    {viewPdfModal.note.fileName || 'Study Guide.pdf'} • {viewPdfModal.note.course}
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <button
+                  type="button"
+                  onClick={() => handleDownload(viewPdfModal.note)}
+                  className="btn btn-primary"
+                  style={{ fontSize: '0.75rem', padding: '0.35rem 0.75rem' }}
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: 16 }}>download</span>
+                  Download PDF
+                </button>
+                <a
+                  href={viewPdfModal.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-secondary"
+                  style={{ fontSize: '0.75rem', padding: '0.35rem 0.75rem' }}
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: 16 }}>open_in_new</span>
+                  New Tab
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (viewPdfModal.url?.startsWith('blob:')) URL.revokeObjectURL(viewPdfModal.url);
+                    setViewPdfModal(null);
+                  }}
+                  style={{ background: 'rgba(255,255,255,0.12)', border: 'none', color: '#FFFFFF', borderRadius: 8, padding: 6, cursor: 'pointer', display: 'flex' }}
+                >
+                  <span className="material-symbols-outlined">close</span>
+                </button>
+              </div>
+            </div>
+            <div style={{ flex: 1, backgroundColor: '#475569' }}>
+              <iframe
+                src={viewPdfModal.url}
+                title={viewPdfModal.note.fileName || viewPdfModal.note.title}
+                style={{ width: '100%', height: '100%', border: 'none', backgroundColor: '#FFFFFF' }}
+              />
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Toast */}

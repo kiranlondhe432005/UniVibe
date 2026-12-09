@@ -54,7 +54,7 @@ export default function Sidebar() {
         ]
       : []),
     { label: 'Events', path: '/events', icon: 'calendar_month' },
-    { label: 'Memes', path: '/memes', icon: 'sentiment_very_satisfied' },
+    { label: 'Feed', path: '/feed', icon: 'dynamic_feed' },
     { label: 'CodeArena', path: '/codearena', icon: 'terminal' },
     { label: 'Profile', path: '/profile', icon: 'person' },
   ];

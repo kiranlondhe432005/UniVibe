@@ -10,7 +10,7 @@ import Notes from './pages/Notes';
 import NotesVerification from './pages/NotesVerification';
 import Events from './pages/Events';
 import Discussions from './pages/Discussions';
-import MemeZone from './pages/MemeZone';
+import Feed from './pages/Feed';
 import CodeArena from './pages/CodeArena';
 import Chat from './pages/Chat';
 import Notifications from './pages/Notifications';
@@ -37,7 +37,7 @@ export default function App() {
         <Route path="/notes-verification" element={<RequireAuth teacherOnly><NotesVerification /></RequireAuth>} />
         <Route path="/events" element={<RequireAuth><Events /></RequireAuth>} />
         <Route path="/discussions" element={<RequireAuth><Discussions /></RequireAuth>} />
-        <Route path="/memes" element={<RequireAuth><MemeZone /></RequireAuth>} />
+        <Route path="/feed" element={<RequireAuth><Feed /></RequireAuth>} />
         <Route path="/codearena" element={<RequireAuth><CodeArena /></RequireAuth>} />
         <Route path="/chat" element={<RequireAuth><Chat /></RequireAuth>} />
         <Route path="/notifications" element={<RequireAuth><Notifications /></RequireAuth>} />

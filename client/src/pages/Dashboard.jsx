@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import Topbar from '../components/Topbar';
 import { useAuth, API } from '../context/AuthContext';
+import { getEffectiveStreak } from '../utils/streak';
 import axios from 'axios';
 
 const fallbackNotes = [
@@ -124,11 +125,11 @@ export default function Dashboard() {
   }, []);
 
   const days = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-  const streak = Number(user?.streak) || 0;
+  const streak = getEffectiveStreak(user?.streak, user?.lastProblemSolvedDate);
   const xp = Number(user?.xp) || 0;
   const notesCount = Number(user?.notesUploaded) || 0;
   const problemsSolved = Number(user?.problemsSolved) || 0;
-  const memesCount = Number(user?.memesCount) || 0;
+  const feedCount = Number(user?.feedCount) || 0;
 
   // Dynamic Solver Tier
   const solverTier =
@@ -233,37 +234,23 @@ export default function Dashboard() {
                     </span>
                   </div>
 
-                  {/* Dynamic Streak (5 Consecutive Days Engine) */}
-                  {(() => {
-                    const consecutiveDays = Number(user?.consecutiveDays) || 1;
-                    const cycleDay = consecutiveDays % 5 === 0 ? 5 : consecutiveDays % 5;
-                    return (
-                      <div style={{ backgroundColor: '#F9FAFB', border: '1px solid #E5E7EB', borderRadius: '0.75rem', padding: '0.875rem', marginBottom: '1rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', fontWeight: 700, color: '#111827' }}>
-                            <span style={{ fontSize: '1.125rem' }}>🔥</span> {streak} Days Streak
-                          </div>
-                          <span className="badge badge-amber streak-halo">Day {cycleDay}/5 (Next: +5 Days)</span>
-                        </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6, textAlign: 'center' }}>
-                          {[1, 2, 3, 4, 5].map((d) => {
-                            const done = d <= cycleDay;
-                            return (
-                              <div key={d} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
-                                <span style={{ fontSize: '0.625rem', color: '#6B7280', fontWeight: 600 }}>D{d}</span>
-                                <div style={{ width: '100%', height: 28, borderRadius: '0.375rem', backgroundColor: done ? '#EA580C' : '#FEF3C7', color: done ? '#FFFFFF' : '#B45309', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.625rem', border: done ? 'none' : '1px solid #F59E0B' }}>
-                                  <span className="material-symbols-outlined" style={{ fontSize: '0.875rem' }}>{done ? 'check' : 'bolt'}</span>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                        <div style={{ marginTop: '0.5rem', fontSize: '0.6875rem', color: '#9A3412', textAlign: 'center' }}>
-                          5 consecutive days active = +5 Days streak. Miss a day = resets to 0.
-                        </div>
+                  {/* Daily Coding Streak */}
+                  <div style={{ backgroundColor: '#F9FAFB', border: '1px solid #E5E7EB', borderRadius: '0.75rem', padding: '0.875rem', marginBottom: '1rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', fontWeight: 700, color: '#111827' }}>
+                        <span style={{ fontSize: '1.125rem' }}>🔥</span> {streak} {streak === 1 ? 'Day' : 'Days'} Streak
                       </div>
-                    );
-                  })()}
+                      <span className="badge badge-amber streak-halo">
+                        {streak > 0 ? 'Active Daily Streak' : 'Solve today to start'}
+                      </span>
+                    </div>
+                    <div className="progress-bar-track" style={{ height: 8, marginBottom: '0.5rem' }}>
+                      <div className="progress-bar-fill" style={{ width: `${Math.min(100, streak * 10)}%`, backgroundColor: '#EA580C' }} />
+                    </div>
+                    <div style={{ fontSize: '0.6875rem', color: '#9A3412', textAlign: 'center' }}>
+                      Solve at least 1 problem daily (+1/day). Skip a day = resets to 0.
+                    </div>
+                  </div>
 
                   {/* Dynamic XP bar */}
                   <div style={{ marginBottom: '1rem' }}>

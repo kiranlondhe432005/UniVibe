@@ -4,7 +4,7 @@ import Sidebar from '../components/Sidebar';
 import Topbar from '../components/Topbar';
 import { useAuth, API } from '../context/AuthContext';
 import axios from 'axios';
-import { getStoredNotes, saveStoredNotes, getPendingAuditNotes } from '../data/notesStore';
+import { getStoredNotes, saveStoredNotes, getPendingAuditNotes, mergeServerAndLocalNotes } from '../data/notesStore';
 import PdfAnnotationStudio from '../components/PdfAnnotationStudio';
 
 export default function NotesVerification() {
@@ -19,16 +19,10 @@ export default function NotesVerification() {
     const current = getStoredNotes();
     setAllNotes(current);
     axios
-      .get(`${API}/notes/audit-queue`)
+      .get(`${API}/notes`)
       .then((r) => {
-        if (r.data?.length) {
-          const serverPending = r.data;
-          const merged = [...current];
-          serverPending.forEach((sp) => {
-            if (!merged.some((m) => m._id === sp._id || m.title === sp.title)) {
-              merged.push(sp);
-            }
-          });
+        if (Array.isArray(r.data?.notes)) {
+          const merged = mergeServerAndLocalNotes(r.data.notes, getStoredNotes());
           setAllNotes(merged);
           saveStoredNotes(merged);
         }

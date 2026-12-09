@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { resolveExactPdfUrl } from '../utils/pdfStorage';
 
 export default function PdfAnnotationStudio({
   note,
@@ -8,9 +9,11 @@ export default function PdfAnnotationStudio({
   readOnly = false,
   onOpenResubmit,
 }) {
-  const [activeTab, setActiveTab] = useState('studio'); // 'studio' | 'original'
+  const [activeTab, setActiveTab] = useState('original'); // 'original' | 'studio'
+  const [interactionMode, setInteractionMode] = useState('read'); // 'read' | 'draw'
+  const [resolvedPdfUrl, setResolvedPdfUrl] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
-  const totalPages = Math.max(3, Number(note?.pages) || 3);
+  const totalPages = Math.max(1, Number(note?.pages) || 1);
   const [zoom, setZoom] = useState(1); // 0.8 to 1.3
   const [tool, setTool] = useState('circle'); // 'circle' | 'rectangle' | 'underline' | 'comment' | 'pen'
   const [color, setColor] = useState('#DC2626'); // Red for error markup
@@ -33,6 +36,35 @@ export default function PdfAnnotationStudio({
   const [currentPoints, setCurrentPoints] = useState([]);
 
   const canvasRef = useRef(null);
+
+  // Resolve the exact uploaded PDF URL (server file or IndexedDB blob)
+  useEffect(() => {
+    let active = true;
+    let objectUrlToRevoke = null;
+
+    resolveExactPdfUrl(note).then((url) => {
+      if (!active) {
+        if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
+        return;
+      }
+      if (url && url.startsWith('blob:')) {
+        objectUrlToRevoke = url;
+      }
+      setResolvedPdfUrl(url);
+      if (url) {
+        setActiveTab('original');
+      } else {
+        setActiveTab('studio');
+      }
+    });
+
+    return () => {
+      active = false;
+      if (objectUrlToRevoke) {
+        URL.revokeObjectURL(objectUrlToRevoke);
+      }
+    };
+  }, [note]);
 
   // Filter annotations for current page
   const pageAnnotations = annotations.filter((a) => (a.page || 1) === currentPage);
@@ -311,9 +343,7 @@ export default function PdfAnnotationStudio({
   const subjectName = note?.subject || 'Computer Science';
   const description = note?.description || 'Curriculum notes and lecture derivations.';
 
-  const targetPdfUrl = note?.fileUrl && note.fileUrl !== '#'
-    ? (note.fileUrl.startsWith('/uploads') ? `http://localhost:5000${note.fileUrl}` : note.fileUrl)
-    : null;
+  const targetPdfUrl = resolvedPdfUrl;
 
   return (
     <div
@@ -405,40 +435,68 @@ export default function PdfAnnotationStudio({
           {/* View Mode Tabs & Close */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
             {targetPdfUrl && (
-              <div style={{ display: 'flex', backgroundColor: '#1E293B', borderRadius: '8px', padding: '3px' }}>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('studio')}
+              <>
+                <a
+                  href={targetPdfUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   style={{
                     padding: '0.35rem 0.75rem',
                     borderRadius: '6px',
                     fontSize: '0.75rem',
                     fontWeight: 700,
-                    border: 'none',
-                    cursor: 'pointer',
-                    backgroundColor: activeTab === 'studio' ? '#3B82F6' : 'transparent',
+                    backgroundColor: '#16A34A',
                     color: '#FFFFFF',
+                    textDecoration: 'none',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.25rem',
                   }}
                 >
-                  ✏️ Markup Studio
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('original')}
-                  style={{
-                    padding: '0.35rem 0.75rem',
-                    borderRadius: '6px',
-                    fontSize: '0.75rem',
-                    fontWeight: 700,
-                    border: 'none',
-                    cursor: 'pointer',
-                    backgroundColor: activeTab === 'original' ? '#3B82F6' : 'transparent',
-                    color: '#FFFFFF',
-                  }}
-                >
-                  📄 Raw PDF File
-                </button>
-              </div>
+                  <span className="material-symbols-outlined" style={{ fontSize: 15 }}>open_in_new</span>
+                  Open PDF
+                </a>
+                <div style={{ display: 'flex', backgroundColor: '#1E293B', borderRadius: '8px', padding: '3px' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('original');
+                      setInteractionMode('read');
+                    }}
+                    style={{
+                      padding: '0.35rem 0.75rem',
+                      borderRadius: '6px',
+                      fontSize: '0.75rem',
+                      fontWeight: 700,
+                      border: 'none',
+                      cursor: 'pointer',
+                      backgroundColor: activeTab === 'original' && interactionMode === 'read' ? '#3B82F6' : 'transparent',
+                      color: '#FFFFFF',
+                    }}
+                  >
+                    📄 View Uploaded PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('original');
+                      setInteractionMode('draw');
+                    }}
+                    style={{
+                      padding: '0.35rem 0.75rem',
+                      borderRadius: '6px',
+                      fontSize: '0.75rem',
+                      fontWeight: 700,
+                      border: 'none',
+                      cursor: 'pointer',
+                      backgroundColor: activeTab === 'original' && interactionMode === 'draw' ? '#DC2626' : 'transparent',
+                      color: '#FFFFFF',
+                    }}
+                  >
+                    ✏️ Markup Overlay
+                  </button>
+                </div>
+              </>
             )}
 
             <button
@@ -462,7 +520,7 @@ export default function PdfAnnotationStudio({
         </div>
 
         {/* Toolbar: Markup Tools & Page Switcher */}
-        {activeTab === 'studio' && (
+        {(activeTab === 'studio' || interactionMode === 'draw') && (
           <div
             style={{
               padding: '0.625rem 1.5rem',
@@ -667,15 +725,81 @@ export default function PdfAnnotationStudio({
             }}
           >
             {activeTab === 'original' && targetPdfUrl ? (
-              <div style={{ width: '100%', height: '100%', backgroundColor: '#FFFFFF', borderRadius: '8px', overflow: 'hidden' }}>
+              <div style={{ width: '100%', height: '100%', backgroundColor: '#FFFFFF', borderRadius: '8px', overflow: 'hidden', position: 'relative' }}>
                 <iframe
                   src={targetPdfUrl}
-                  title="Original PDF Document"
+                  title={note?.fileName || noteTitle}
                   style={{ width: '100%', height: '100%', border: 'none' }}
                 />
+                <canvas
+                  ref={canvasRef}
+                  width={900}
+                  height={1100}
+                  onMouseDown={handleMouseDown}
+                  onMouseMove={handleMouseMove}
+                  onMouseUp={handleMouseUp}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    height: '100%',
+                    cursor: !readOnly && interactionMode === 'draw' ? (tool === 'comment' ? 'cell' : 'crosshair') : 'default',
+                    pointerEvents: !readOnly && interactionMode === 'draw' ? 'auto' : 'none',
+                  }}
+                />
+                {activeCommentPrompt && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: Math.min(activeCommentPrompt.x, 500),
+                      top: Math.min(activeCommentPrompt.y, 600),
+                      backgroundColor: '#FFFFFF',
+                      border: '2px solid #DC2626',
+                      borderRadius: '10px',
+                      padding: '0.875rem',
+                      boxShadow: '0 12px 30px rgba(0,0,0,0.25)',
+                      zIndex: 30,
+                      width: 270,
+                    }}
+                  >
+                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#DC2626', marginBottom: 4 }}>
+                      📍 Add Mistake Comment
+                    </div>
+                    <form onSubmit={handleAddComment}>
+                      <input
+                        type="text"
+                        autoFocus
+                        required
+                        value={commentText}
+                        onChange={(e) => setCommentText(e.target.value)}
+                        placeholder="e.g. This is a mistake, please improve."
+                        className="input-field"
+                        style={{ fontSize: '0.75rem', padding: '0.4rem 0.6rem', marginBottom: '0.5rem' }}
+                      />
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.375rem' }}>
+                        <button
+                          type="button"
+                          onClick={() => setActiveCommentPrompt(null)}
+                          className="btn btn-secondary"
+                          style={{ fontSize: '0.6875rem', padding: '0.2rem 0.5rem' }}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="btn btn-primary"
+                          style={{ fontSize: '0.6875rem', padding: '0.2rem 0.6rem', backgroundColor: '#DC2626' }}
+                        >
+                          Pin Note
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                )}
               </div>
             ) : (
-              /* A4 Collegiate Document Sheet */
+              /* Summary Document Sheet (shown only when no uploaded PDF file is attached) */
               <div
                 style={{
                   width: Math.round(760 * zoom),
@@ -690,7 +814,7 @@ export default function PdfAnnotationStudio({
                   marginBottom: '2rem',
                 }}
               >
-                {/* Document Header Watermark */}
+                {/* Document Header */}
                 <div style={{ padding: '2rem 2.5rem 1rem', borderBottom: '2px solid #0F172A' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.75rem' }}>
                     <div>
@@ -713,95 +837,22 @@ export default function PdfAnnotationStudio({
 
                   {/* Abstract box */}
                   <div style={{ fontSize: '0.8125rem', color: '#334155', backgroundColor: '#F8FAFC', padding: '0.625rem 0.875rem', borderRadius: '6px', border: '1px solid #E2E8F0', lineHeight: 1.5 }}>
-                    <strong>Abstract & Methodology:</strong> {description}
+                    <strong>Abstract &amp; Summary:</strong> {description}
                   </div>
                 </div>
 
-                {/* Dynamic Page Content Based on Current Page */}
+                {/* Note Metadata Preview Body */}
                 <div style={{ padding: '2rem 2.5rem', color: '#1E293B', fontSize: '0.875rem', lineHeight: 1.75 }}>
-                  {currentPage === 1 && (
-                    <div>
-                      <h3 style={{ fontSize: '1.125rem', fontWeight: 800, color: '#0F172A', marginBottom: '0.5rem' }}>
-                        1. System Architecture & Fundamental Formulations
-                      </h3>
-                      <p>
-                        In this module, we formalize the core principles of <strong>{noteTitle}</strong>. Every individual service node operates as an autonomous bounded context with dedicated state isolation. Inter-process communication operates via asynchronous event messaging queues.
-                      </p>
-
-                      {/* Formula / Pseudocode Box 1 (Target for circle or square) */}
-                      <div style={{ margin: '1rem 0', padding: '1rem', backgroundColor: '#F8FAFC', border: '1px solid #CBD5E1', borderRadius: '8px', fontFamily: 'monospace', fontSize: '0.8125rem' }}>
-                        <div style={{ color: '#64748B', fontWeight: 700, marginBottom: 4 }}>// Recurrence Invariant Definition:</div>
-                        <div style={{ color: '#0F172A', fontWeight: 600 }}>{'T(n) = 2T(n/2) + O(n log n)  =>  Asymptotic Complexity O(n log^2 n)'}</div>
-                        <div style={{ color: '#475569', marginTop: 4 }}>{'Optimal Substructure State: OPT(i, w) = max(OPT(i-1, w), OPT(i-1, w - w_i) + v_i)'}</div>
-                      </div>
-
-                      <h3 style={{ fontSize: '1.125rem', fontWeight: 800, color: '#0F172A', margin: '1.5rem 0 0.5rem' }}>
-                        2. Architectural Proofs & Service Discovery Protocols
-                      </h3>
-                      <p>
-                        Consider a cluster of $N$ microservices where each node registers its heartbeat with the consensus coordinator. If network partitioning occurs, the Raft protocol ensures linearizability across active quorum members.
-                      </p>
-
-                      {/* Code Block (Target for Underline / Box) */}
-                      <div style={{ margin: '1rem 0', padding: '1rem', backgroundColor: '#F1F5F9', border: '1px solid #CBD5E1', borderRadius: '8px', fontSize: '0.8125rem', fontFamily: 'Courier New, monospace' }}>
-                        <div style={{ fontWeight: 700, color: '#0F172A', marginBottom: 4 }}>class ServiceRegistry:</div>
-                        <div>&nbsp;&nbsp;def register(self, service_id, endpoint):</div>
-                        <div>&nbsp;&nbsp;&nbsp;&nbsp;if service_id in self.registry:</div>
-                        <div>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;return False  # Duplicate service error</div>
-                        <div>&nbsp;&nbsp;&nbsp;&nbsp;self.registry[service_id] = endpoint</div>
-                      </div>
-                    </div>
-                  )}
-
-                  {currentPage === 2 && (
-                    <div>
-                      <h3 style={{ fontSize: '1.125rem', fontWeight: 800, color: '#0F172A', marginBottom: '0.5rem' }}>
-                        3. Asynchronous Messaging & Circuit Breaker Logic
-                      </h3>
-                      <p>
-                        When handling peak traffic loads, downstream failures cascade rapidly if timeout boundaries are neglected. We implement the Circuit Breaker pattern with three distinct internal states: <em>Closed</em>, <em>Open</em>, and <em>Half-Open</em>.
-                      </p>
-
-                      <div style={{ margin: '1.25rem 0', padding: '1.25rem', backgroundColor: '#F8FAFC', border: '1px solid #CBD5E1', borderRadius: '8px', fontSize: '0.8125rem' }}>
-                        <div style={{ fontWeight: 700, color: '#0F172A', marginBottom: 6 }}>State Transition Matrix:</div>
-                        <div>• Closed $\to$ Open: When failure rate exceeds threshold $\tau = 50\%$ over sliding window $W$.</div>
-                        <div>• Open $\to$ Half-Open: After reset timeout $\Delta t = 30\text{s}$ expires.</div>
-                        <div>• Half-Open $\to$ Closed: Upon consecutive successful trial requests $k \ge 5$.</div>
-                      </div>
-
-                      <h3 style={{ fontSize: '1.125rem', fontWeight: 800, color: '#0F172A', margin: '1.5rem 0 0.5rem' }}>
-                        4. Data Consistency & Two-Phase Commit Limitations
-                      </h3>
-                      <p>
-                        Under CAP Theorem constraints, maintaining strict ACID transactions across distributed shards degrades latency. Therefore, Saga execution orchestrators are utilized to enforce eventual consistency.
-                      </p>
-                    </div>
-                  )}
-
-                  {currentPage >= 3 && (
-                    <div>
-                      <h3 style={{ fontSize: '1.125rem', fontWeight: 800, color: '#0F172A', marginBottom: '0.5rem' }}>
-                        5. Midterm Practice Questions & Solved Scenarios
-                      </h3>
-                      <p>
-                        Review the following verified examination questions and their corresponding step-by-step derivations for midterm preparation.
-                      </p>
-
-                      <div style={{ margin: '1rem 0', padding: '1rem', backgroundColor: '#F8FAFC', border: '1px solid #CBD5E1', borderRadius: '8px', fontSize: '0.8125rem' }}>
-                        <div style={{ fontWeight: 700, color: '#0F172A', marginBottom: 4 }}>Problem 1: Sharding & Consistent Hashing</div>
-                        <p style={{ margin: 0, color: '#475569' }}>
-                          Calculate the expected number of keys relocated when adding a new storage node to a ring of size $M = 2^{32}$ with $k = 100$ virtual points per node.
-                        </p>
-                      </div>
-
-                      <div style={{ marginTop: '2rem', padding: '1rem', backgroundColor: '#EFF6FF', borderRadius: '8px', border: '1px solid #BFDBFE' }}>
-                        <strong style={{ color: '#1E40AF' }}>Department Verification Seal Note:</strong>
-                        <p style={{ margin: '4px 0 0', fontSize: '0.75rem', color: '#1E3A8A' }}>
-                          This document has been reviewed for curriculum alignment by authorized university faculty and academic coordinators.
-                        </p>
-                      </div>
-                    </div>
-                  )}
+                  <div style={{ padding: '1.25rem', backgroundColor: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: '8px', marginBottom: '1.5rem' }}>
+                    <strong style={{ color: '#92400E' }}>Sample / Seeded Vault Entry</strong>
+                    <p style={{ margin: '6px 0 0', fontSize: '0.8125rem', color: '#78350F' }}>
+                      This seeded preview entry does not have a binary PDF attached on disk. Newly uploaded student PDFs open directly in the PDF viewer above.
+                    </p>
+                  </div>
+                  <p><strong>File Name:</strong> {note?.fileName || `${noteTitle}.pdf`}</p>
+                  <p><strong>Course:</strong> {courseCode} ({subjectName})</p>
+                  <p><strong>Professor:</strong> {note?.professor || 'Department Faculty'}</p>
+                  <p><strong>Pages:</strong> {note?.pages || 1}</p>
 
                   {/* Page Footer */}
                   <div style={{ marginTop: '3rem', paddingTop: '1rem', borderTop: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', fontSize: '0.6875rem', color: '#94A3B8' }}>
