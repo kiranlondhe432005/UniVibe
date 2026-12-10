@@ -64,6 +64,20 @@ function buildCppHarness(code, problem, testCasesToRun) {
   const argTypes = sampleTc.input.map(inferCppType);
   const returnType = inferCppType(sampleTc.expected);
 
+  // Hoist user #include directives above `using namespace std;` to avoid header conflicts
+  const userLines = String(code || '').split(/\r?\n/);
+  const userIncludes = [];
+  const userBodyLines = [];
+  for (const line of userLines) {
+    if (/^\s*#\s*include\b/.test(line)) {
+      userIncludes.push(line);
+    } else {
+      userBodyLines.push(line);
+    }
+  }
+  const cleanUserIncludes = userIncludes.join('\n');
+  const cleanUserCode = userBodyLines.join('\n');
+
   let tcBlocks = '';
   testCasesToRun.forEach((tc, idx) => {
     const argDecls = tc.input
@@ -113,10 +127,11 @@ ${expectedDecl}
 #include <cctype>
 #include <climits>
 #include <sstream>
+${cleanUserIncludes}
 using namespace std;
 
 // --- USER SOLUTION ---
-${code}
+${cleanUserCode}
 // --- END USER SOLUTION ---
 
 static std::string __uv_escape(const std::string& s) {

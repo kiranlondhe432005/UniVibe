@@ -11,7 +11,8 @@ router.get('/', authentication, async (req, res) => {
     if (course && course !== 'all') query.course = course;
     if (search) query.title = { $regex: search, $options: 'i' };
     const discussions = await Discussion.find(query)
-      .populate('author', 'name university role verified')
+      .populate('author', 'name username university role verified profilePicture avatar')
+      .populate('replies.author', 'name username university role verified profilePicture avatar')
       .sort({ createdAt: -1 })
       .limit(30);
     res.json(discussions);
@@ -37,7 +38,11 @@ router.post('/', protect, async (req, res) => {
       $inc: { discussionsCount: 1, xp: 10 },
     });
 
-    await discussion.populate('author', 'name university role verified');
+    await discussion.populate('author', 'name username university role verified profilePicture avatar');
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('discussion:created', discussion);
+    }
     res.status(201).json(discussion);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -55,6 +60,13 @@ router.post('/:id/upvote', protect, async (req, res) => {
       disc.upvotes.push(req.user._id);
     }
     await disc.save();
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('discussion:upvoted', {
+        discussionId: String(disc._id),
+        upvotes: disc.upvotes.map((u) => String(u)),
+      });
+    }
     res.json({ upvotes: disc.upvotes.length, upvoted: idx === -1 });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -64,12 +76,24 @@ router.post('/:id/upvote', protect, async (req, res) => {
 router.post('/:id/reply', protect, async (req, res) => {
   try {
     const { text } = req.body;
+    const trimmed = String(text || '').trim();
+    if (!trimmed) {
+      return res.status(400).json({ message: 'Reply text is required' });
+    }
     const disc = await Discussion.findById(req.params.id);
     if (!disc) return res.status(404).json({ message: 'Discussion not found' });
-    disc.replies.push({ author: req.user._id, text });
+    disc.replies.push({ author: req.user._id, text: trimmed });
     await disc.save();
-    await disc.populate('replies.author', 'name');
-    res.json(disc.replies[disc.replies.length - 1]);
+    await disc.populate('replies.author', 'name username university role verified profilePicture avatar');
+    const savedReply = disc.replies[disc.replies.length - 1];
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('discussion:reply', {
+        discussionId: String(disc._id),
+        reply: savedReply,
+      });
+    }
+    res.json(savedReply);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

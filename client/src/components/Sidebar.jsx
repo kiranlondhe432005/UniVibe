@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useSocket } from '../context/SocketContext';
 import { getStoredNotes, getPendingAuditNotes } from '../data/notesStore';
 
 export default function Sidebar() {
   const location = useLocation();
-  const { user, logout, unreadNotifications } = useAuth();
+  const { user, logout, unreadNotifications, mobileNavOpen, setMobileNavOpen } = useAuth();
+  const { unreadChatCount } = useSocket() || {};
   const isTeacher = user?.role === 'teacher';
 
   // Dynamic Pending Audits Count (auto-syncing across tabs & updates)
@@ -55,32 +57,31 @@ export default function Sidebar() {
       : []),
     { label: 'Events', path: '/events', icon: 'calendar_month' },
     { label: 'Feed', path: '/feed', icon: 'dynamic_feed' },
+    {
+      label: 'Chat',
+      path: '/chat',
+      icon: 'chat_bubble',
+      badge: unreadChatCount && unreadChatCount > 0 ? unreadChatCount : null,
+    },
     { label: 'CodeArena', path: '/codearena', icon: 'terminal' },
     { label: 'Profile', path: '/profile', icon: 'person' },
   ];
 
   return (
-    <aside
-      style={{
-        position: 'fixed',
-        left: 0,
-        top: 0,
-        height: '100%',
-        width: 256,
-        backgroundColor: '#FFFFFF',
-        borderRight: '1px solid #E5E7EB',
-        zIndex: 50,
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'space-between',
-        padding: '1.25rem 0',
-        userSelect: 'none',
-      }}
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-        {/* App Logo */}
-        <div style={{ padding: '0 1.25rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <Link to="/" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', textDecoration: 'none' }}>
+    <>
+      <div
+        className={`uv-sidebar-backdrop ${mobileNavOpen ? 'is-open' : ''}`}
+        onClick={() => setMobileNavOpen(false)}
+      />
+      <aside className={`uv-sidebar ${mobileNavOpen ? 'is-open' : ''}`}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          {/* App Logo */}
+          <div style={{ padding: '0 1.25rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
+            <Link
+              to="/"
+              onClick={() => setMobileNavOpen(false)}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', textDecoration: 'none' }}
+            >
             <div
               style={{
                 width: 36,
@@ -102,19 +103,28 @@ export default function Sidebar() {
               <span style={{ fontSize: '1.1875rem', fontWeight: 800, color: '#111827', letterSpacing: '-0.02em', lineHeight: 1.1 }}>
                 UniVibe
               </span>
-              <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: '#6B7280' }}>Campus Nexus</span>
-            </div>
-          </Link>
-        </div>
+                <span style={{ fontSize: '0.6875rem', fontWeight: 600, color: '#6B7280' }}>Campus Nexus</span>
+              </div>
+            </Link>
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(false)}
+              className="uv-mobile-menu-btn"
+              aria-label="Close navigation menu"
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: 18 }}>close</span>
+            </button>
+          </div>
 
-        {/* Navigation list */}
-        <nav style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', padding: '0 0.75rem' }}>
-          {navItems.map((item) => {
-            const active = location.pathname === item.path;
-            return (
-              <Link
-                key={item.label}
-                to={item.path}
+          {/* Navigation list */}
+          <nav style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', padding: '0 0.75rem' }}>
+            {navItems.map((item) => {
+              const active = location.pathname === item.path;
+              return (
+                <Link
+                  key={item.label}
+                  to={item.path}
+                  onClick={() => setMobileNavOpen(false)}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -241,6 +251,7 @@ export default function Sidebar() {
           </button>
         </div>
       </div>
-    </aside>
+      </aside>
+    </>
   );
 }

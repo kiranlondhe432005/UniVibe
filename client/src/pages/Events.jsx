@@ -199,8 +199,8 @@ export default function Events() {
       <Sidebar />
       <div className="main-content">
         <Topbar onSearch={(q) => setSearch(q)} />
-        <main style={{ paddingTop: '5rem', paddingLeft: '2rem', paddingRight: '2rem', paddingBottom: '3rem', minHeight: '100vh', backgroundColor: '#F3F4F6' }}>
-          <div style={{ maxWidth: 1280, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+        <main className="uv-main">
+          <div className="uv-page-inner" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
             
             {/* Page Header */}
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: '1rem' }}>
@@ -364,7 +364,7 @@ export default function Events() {
             )}
 
             {/* Events Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '1.25rem' }}>
+            <div className="uv-grid-cards">
               {filteredEvents.map((ev) => {
                 const isRsvped = rsvpdEvents.includes(ev._id);
                 return (
@@ -461,7 +461,7 @@ export default function Events() {
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div className="uv-grid-2">
                 <div>
                   <label className="form-label">Category</label>
                   <select
@@ -486,7 +486,7 @@ export default function Events() {
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div className="uv-grid-2">
                 <div>
                   <label className="form-label">Date</label>
                   <input

@@ -15,6 +15,7 @@ const noteSchema = new mongoose.Schema({
   rating: { type: Number, default: 4.5 },
   ratingCount: { type: Number, default: 0 },
   verified: { type: Boolean, default: false },
+  xpAwarded: { type: Boolean, default: false },
   status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
   reviewFeedback: { type: String, default: '' },
   annotations: [{ type: Object }],

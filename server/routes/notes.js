@@ -8,6 +8,7 @@ const Note = require('../models/Note');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
 const { authentication, protect, teacherOnly } = require('../middleware/auth');
+const { findFallbackById } = require('../utils/fallbackUsers');
 
 // Ensure uploads/notes directory exists
 const uploadDir = path.join(__dirname, '..', 'uploads', 'notes');
@@ -113,7 +114,7 @@ router.get('/', authentication, async (req, res) => {
     }
 
     const notes = await Note.find(query)
-      .populate('author', 'name university role email')
+      .populate('author', 'name username university role email profilePicture avatar')
       .sort({ createdAt: -1 })
       .limit(limit * 1)
       .skip((page - 1) * limit);
@@ -207,6 +208,7 @@ router.post('/', protect, upload.single('file'), async (req, res) => {
         tags: parsedTags,
         pages: Number(pages) || 1,
         verified: isTeacher,
+        xpAwarded: false,
         status: isTeacher ? 'approved' : 'pending',
         reviewFeedback: '',
         annotations: [],
@@ -214,6 +216,11 @@ router.post('/', protect, upload.single('file'), async (req, res) => {
       };
       notes.unshift(newNote);
       writeFallbackNotes(notes);
+      const fbAuthor = findFallbackById(req.user._id);
+      if (fbAuthor) {
+        fbAuthor.notesUploaded = (fbAuthor.notesUploaded || 0) + 1;
+        fbAuthor.vaultCount = (fbAuthor.vaultCount || 0) + 1;
+      }
       return res.status(201).json(newNote);
     }
 
@@ -231,11 +238,12 @@ router.post('/', protect, upload.single('file'), async (req, res) => {
       tags: parsedTags,
       pages: Number(pages) || 1,
       verified: isTeacher,
+      xpAwarded: false,
       status: isTeacher ? 'approved' : 'pending',
     });
 
     await User.findByIdAndUpdate(req.user._id, {
-      $inc: { notesUploaded: 1, vaultCount: 1, xp: 20 },
+      $inc: { notesUploaded: 1, vaultCount: 1 },
     });
 
     // Notify teachers when a student submits notes for verification
@@ -254,7 +262,7 @@ router.post('/', protect, upload.single('file'), async (req, res) => {
       );
     }
 
-    await note.populate('author', 'name university role email');
+    await note.populate('author', 'name username university role email profilePicture avatar');
     res.status(201).json(note);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -335,30 +343,50 @@ router.put('/:id', protect, upload.single('file'), async (req, res) => {
     }
 
     await note.save();
-    await note.populate('author', 'name university role email');
+    await note.populate('author', 'name username university role email profilePicture avatar');
     res.json(note);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 });
 
-// POST verify note (Accept - Teachers only)
+// POST verify note (Accept - Teachers only, awards +10 XP to note author once)
 router.post('/:id/verify', protect, teacherOnly, async (req, res) => {
   try {
     if (!isDbConnected()) {
       const notes = readFallbackNotes();
       const idx = notes.findIndex((n) => String(n._id) === String(req.params.id));
       if (idx === -1) return res.status(404).json({ message: 'Note not found' });
+      const prevNote = notes[idx];
+      const shouldAwardXp = !prevNote.verified && !prevNote.xpAwarded;
       notes[idx] = {
-        ...notes[idx],
+        ...prevNote,
         verified: true,
         status: 'approved',
         verifiedBy: req.user._id,
         reviewFeedback: '',
+        xpAwarded: Boolean(prevNote.xpAwarded || shouldAwardXp),
       };
       writeFallbackNotes(notes);
-      return res.json(notes[idx]);
+
+      if (shouldAwardXp) {
+        const authorId = prevNote.author?._id || prevNote.author;
+        const fbAuthor = authorId ? findFallbackById(authorId) : null;
+        if (fbAuthor) {
+          fbAuthor.xp = (fbAuthor.xp || 0) + 10;
+        }
+      }
+
+      return res.json({
+        ...notes[idx],
+        xpRewarded: shouldAwardXp ? 10 : 0,
+      });
     }
+
+    const existingNote = await Note.findById(req.params.id);
+    if (!existingNote) return res.status(404).json({ message: 'Note not found' });
+
+    const shouldAwardXp = !existingNote.verified && !existingNote.xpAwarded && Boolean(existingNote.author);
 
     const note = await Note.findByIdAndUpdate(
       req.params.id,
@@ -367,23 +395,31 @@ router.post('/:id/verify', protect, teacherOnly, async (req, res) => {
         status: 'approved',
         verifiedBy: req.user._id,
         reviewFeedback: '',
+        xpAwarded: Boolean(existingNote.xpAwarded || shouldAwardXp),
       },
       { new: true }
     ).populate('author', 'name email university role');
 
-    if (!note) return res.status(404).json({ message: 'Note not found' });
+    if (shouldAwardXp) {
+      await User.findByIdAndUpdate(existingNote.author, {
+        $inc: { xp: 10 },
+      });
+    }
 
     if (note.author) {
       await Notification.create({
         user: note.author._id,
         title: 'Note Verified by Faculty! 🎓',
-        message: `Your study guide "${note.title}" has been verified by ${req.user.name} and published to the campus vault.`,
+        message: `Your study guide "${note.title}" has been verified by ${req.user.name} and published to the campus vault${shouldAwardXp ? ' (+10 XP awarded!)' : ''}.`,
         type: 'note',
         link: '/notes',
       }).catch(() => {});
     }
 
-    res.json(note);
+    res.json({
+      ...note.toObject(),
+      xpRewarded: shouldAwardXp ? 10 : 0,
+    });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -567,7 +603,7 @@ router.get('/:id', authentication, async (req, res) => {
       return res.json(note);
     }
 
-    const note = await Note.findById(req.params.id).populate('author', 'name university role');
+    const note = await Note.findById(req.params.id).populate('author', 'name username university role profilePicture avatar');
     if (!note) return res.status(404).json({ message: 'Note not found' });
     res.json(note);
   } catch (err) {

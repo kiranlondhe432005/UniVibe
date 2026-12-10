@@ -274,7 +274,7 @@ export default function Profile() {
     };
     const updated = [...coursesPods, item];
     setCoursesPods(updated);
-    localStorage.setItem('uvUserCourses', JSON.stringify(updated));
+    try { localStorage.setItem('uvUserCourses', JSON.stringify(updated)); } catch {}
     setNewPodData({ code: '', name: '', sub: '' });
     showToast(`📚 Added ${item.code} to your course pods!`);
   };
@@ -282,7 +282,7 @@ export default function Profile() {
   const handleRemovePod = (id) => {
     const updated = coursesPods.filter((p) => p.id !== id);
     setCoursesPods(updated);
-    localStorage.setItem('uvUserCourses', JSON.stringify(updated));
+    try { localStorage.setItem('uvUserCourses', JSON.stringify(updated)); } catch {}
     showToast('Removed course pod');
   };
 
@@ -473,8 +473,8 @@ export default function Profile() {
         )}
 
         {/* MAIN SCROLLABLE CONTAINER */}
-        <main style={{ paddingTop: '5rem', paddingLeft: '2rem', paddingRight: '2rem', paddingBottom: '3.5rem' }}>
-          <div style={{ maxWidth: 1240, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+        <main className="uv-main">
+          <div className="uv-page-inner" style={{ maxWidth: 1240, display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
             
             {/* ======================================================== */}
             {/* PROFILE HERO HEADER CARD (Matches Stitch Screen ed7cbfc8682741e690d2db7675bfd564) */}
@@ -730,31 +730,55 @@ export default function Profile() {
                   {/* Right Header Buttons: Own Profile -> Edit/Share/Logout (NO Follow); Peer Profile -> Follow/Share */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', paddingTop: '1.25rem', flexWrap: 'wrap' }}>
                     {!isOwnProfile && (
-                      <button
-                        type="button"
-                        onClick={handleFollowToggle}
-                        style={{
-                          height: 38,
-                          padding: '0 1rem',
-                          borderRadius: '10px',
-                          border: isFollowing ? '1px solid #BFDBFE' : 'none',
-                          backgroundColor: isFollowing ? '#EFF6FF' : '#111827',
-                          color: isFollowing ? '#1D4ED8' : '#FFFFFF',
-                          fontSize: '0.75rem',
-                          fontWeight: 700,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.375rem',
-                          cursor: 'pointer',
-                          boxShadow: '0 2px 6px rgba(17,24,39,0.12)',
-                        }}
-                        className="hover-lift"
-                      >
-                        <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
-                          {isFollowing ? 'how_to_reg' : 'person_add'}
-                        </span>
-                        <span>{isFollowing ? 'Following' : 'Follow'}</span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={handleFollowToggle}
+                          style={{
+                            height: 38,
+                            padding: '0 1rem',
+                            borderRadius: '10px',
+                            border: isFollowing ? '1px solid #BFDBFE' : 'none',
+                            backgroundColor: isFollowing ? '#EFF6FF' : '#111827',
+                            color: isFollowing ? '#1D4ED8' : '#FFFFFF',
+                            fontSize: '0.75rem',
+                            fontWeight: 700,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.375rem',
+                            cursor: 'pointer',
+                            boxShadow: '0 2px 6px rgba(17,24,39,0.12)',
+                          }}
+                          className="hover-lift"
+                        >
+                          <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
+                            {isFollowing ? 'how_to_reg' : 'person_add'}
+                          </span>
+                          <span>{isFollowing ? 'Following' : 'Follow'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/chat?userId=${activeProfile?._id}`)}
+                          style={{
+                            height: 38,
+                            padding: '0 0.875rem',
+                            borderRadius: '10px',
+                            border: '1px solid #E5E7EB',
+                            backgroundColor: '#FFFFFF',
+                            color: '#111827',
+                            fontSize: '0.75rem',
+                            fontWeight: 700,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.375rem',
+                            cursor: 'pointer',
+                          }}
+                          className="hover-lift"
+                        >
+                          <span className="material-symbols-outlined" style={{ fontSize: 16, color: '#2563EB' }}>chat_bubble</span>
+                          <span>Message</span>
+                        </button>
+                      </>
                     )}
 
                     {isOwnProfile && (
@@ -1211,7 +1235,7 @@ export default function Profile() {
             {/* ======================================================== */}
             {/* 2-COLUMN WORKSPACE GRID (Left 8 cols, Right 4 cols) */}
             {/* ======================================================== */}
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1.15fr', gap: '1.5rem', alignItems: 'start' }}>
+            <div className="uv-grid-feed" style={{ alignItems: 'start' }}>
               
               {/* LEFT COLUMN: Level Card, Tabs Repository, Top Campus Humor */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
@@ -1278,7 +1302,7 @@ export default function Profile() {
                   </div>
 
                   {/* 4 Performance Metrics Breakdown */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.75rem' }}>
+                  <div className="uv-grid-4" style={{ gap: '0.75rem' }}>
                     <div style={{ padding: '0.75rem', borderRadius: '12px', backgroundColor: '#F9FAFB', border: '1px solid #E5E7EB' }}>
                       <div style={{ fontSize: '0.6875rem', color: '#6B7280' }}>Problems Solved</div>
                       <div style={{ fontSize: '1.125rem', fontWeight: 800, color: '#111827', marginTop: 2 }}>
@@ -1977,7 +2001,7 @@ export default function Profile() {
                   </div>
 
                   {/* 6 Featured Badges (2x3 Grid) */}
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '1rem' }}>
+                  <div className="uv-grid-2" style={{ gap: '0.75rem', marginBottom: '1rem' }}>
                     {allBadgesList.slice(0, 6).map((b) => (
                       <div
                         key={b.id}
@@ -2515,7 +2539,7 @@ export default function Profile() {
                 <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#111827', marginBottom: 6 }}>
                   Or Choose Collegiate Themes
                 </label>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.5rem' }}>
+                <div className="uv-grid-3" style={{ gap: '0.5rem' }}>
                   {defaultCovers.map((cov) => (
                     <div
                       key={cov.id}
@@ -2726,7 +2750,7 @@ export default function Profile() {
               </div>
 
               {/* Name & Handle */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div className="uv-grid-2" style={{ gap: '0.75rem' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.6875rem', fontWeight: 700, color: '#6B7280', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 4 }}>
                     Full Name
@@ -2796,7 +2820,7 @@ export default function Profile() {
               </div>
 
               {/* University & School */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div className="uv-grid-2" style={{ gap: '0.75rem' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.6875rem', fontWeight: 700, color: '#6B7280', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 4 }}>
                     University
@@ -2839,7 +2863,7 @@ export default function Profile() {
               </div>
 
               {/* Department & Class */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem' }}>
+              <div className="uv-grid-3" style={{ gap: '0.75rem' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.6875rem', fontWeight: 700, color: '#6B7280', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 4 }}>
                     Department
@@ -2904,7 +2928,7 @@ export default function Profile() {
               </div>
 
               {/* Social Links: GitHub, LinkedIn, Portfolio */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem' }}>
+              <div className="uv-grid-3" style={{ gap: '0.75rem' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.6875rem', fontWeight: 700, color: '#6B7280', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 4 }}>
                     GitHub Handle
@@ -3069,7 +3093,7 @@ export default function Profile() {
             {/* Add New Pod Form */}
             <form onSubmit={handleAddPod} style={{ borderTop: '1px solid #E5E7EB', paddingTop: '1rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#111827' }}>Add New Course Pod</div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '0.5rem' }}>
+              <div className="uv-grid-profile-split" style={{ gap: '0.5rem' }}>
                 <input
                   type="text"
                   placeholder="Code (e.g. CS106)"

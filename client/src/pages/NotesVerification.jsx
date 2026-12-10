@@ -8,7 +8,7 @@ import { getStoredNotes, saveStoredNotes, getPendingAuditNotes, mergeServerAndLo
 import PdfAnnotationStudio from '../components/PdfAnnotationStudio';
 
 export default function NotesVerification() {
-  const { user, addNotification } = useAuth();
+  const { user, awardVerifiedNoteXp, addNotification } = useAuth();
   const [allNotes, setAllNotes] = useState(getStoredNotes);
   const [selectedId, setSelectedId] = useState(null);
   const [annotateNote, setAnnotateNote] = useState(null);
@@ -55,12 +55,25 @@ export default function NotesVerification() {
     const id = typeof noteOrId === 'object' ? noteOrId._id : noteOrId;
     const note = allNotes.find((n) => n._id === id);
     const title = note?.title || 'Document';
+    const shouldAwardXp = Boolean(note && !note.verified && !note.xpAwarded);
 
     const updated = allNotes.map((item) =>
-      item._id === id ? { ...item, verified: true, status: 'approved', reviewFeedback: '' } : item
+      item._id === id
+        ? {
+            ...item,
+            verified: true,
+            status: 'approved',
+            reviewFeedback: '',
+            xpAwarded: Boolean(item.xpAwarded || shouldAwardXp),
+          }
+        : item
     );
     setAllNotes(updated);
     saveStoredNotes(updated);
+
+    if (shouldAwardXp && note?.author) {
+      awardVerifiedNoteXp(note.author, 10);
+    }
 
     try {
       await axios.post(`${API}/notes/${id}/verify`).catch(() => {});
@@ -69,7 +82,7 @@ export default function NotesVerification() {
     addNotification({
       type: 'note',
       title: 'Note Verified by Faculty! 🎓',
-      message: `Your study guide "${title}" has been audited and approved by ${user?.name || 'Faculty'}. It is now publicly visible in the vault.`,
+      message: `Your study guide "${title}" has been audited and approved by ${user?.name || 'Faculty'}${shouldAwardXp ? ' (+10 XP awarded!)' : ''}. It is now publicly visible in the vault.`,
       link: '/notes',
     });
 
@@ -77,7 +90,7 @@ export default function NotesVerification() {
       setAnnotateNote(null);
     }
 
-    showToast(`✅ "${title}" verified and published to public vault!`);
+    showToast(`✅ "${title}" verified${shouldAwardXp ? ' (+10 XP awarded to author)' : ''} and published to public vault!`);
   };
 
   // Save Revision with PDF Markup
@@ -128,8 +141,8 @@ export default function NotesVerification() {
       <Sidebar />
       <div className="main-content">
         <Topbar />
-        <main style={{ paddingTop: '5rem', paddingLeft: '2rem', paddingRight: '2rem', paddingBottom: '3rem', minHeight: '100vh', backgroundColor: '#F3F4F6' }}>
-          <div style={{ maxWidth: 1280, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+        <main className="uv-main">
+          <div className="uv-page-inner" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
             
             {/* Header */}
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
@@ -178,7 +191,7 @@ export default function NotesVerification() {
                 </div>
               </div>
             ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1.8fr', gap: '1.25rem' }}>
+              <div className="uv-grid-audit">
                 
                 {/* Left: Queue List */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>

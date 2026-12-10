@@ -56,10 +56,29 @@ router.get('/', authentication, async (req, res) => {
       return res.json(readFallbackFeed());
     }
     const posts = await FeedPost.find()
-      .populate('author', 'name university role department')
+      .populate('author', 'name username university role department profilePicture avatar')
       .sort({ createdAt: -1 })
       .limit(50);
     res.json(posts);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+router.get('/:id', authentication, async (req, res) => {
+  try {
+    if (mongoose.connection.readyState !== 1) {
+      const post = readFallbackFeed().find((p) => String(p._id) === String(req.params.id));
+      if (!post) return res.status(404).json({ message: 'Post not found' });
+      return res.json(post);
+    }
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(404).json({ message: 'Post not found' });
+    }
+    const post = await FeedPost.findById(req.params.id)
+      .populate('author', 'name username university role department profilePicture avatar');
+    if (!post) return res.status(404).json({ message: 'Post not found' });
+    res.json(post);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -115,7 +134,7 @@ router.post('/', protect, upload.single('image'), async (req, res) => {
       $inc: { feedCount: 1, xp: 10 },
     });
 
-    await post.populate('author', 'name university role department');
+    await post.populate('author', 'name username university role department profilePicture avatar');
     res.status(201).json(post);
   } catch (err) {
     res.status(500).json({ message: err.message });

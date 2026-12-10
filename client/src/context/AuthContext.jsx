@@ -7,6 +7,67 @@ const AuthContext = createContext();
 const API = 'http://localhost:5000/api';
 const THIRTY_DAYS_SEC = 30 * 24 * 60 * 60; // 1 month in seconds
 
+const compactMediaField = (val) => {
+  if (typeof val === 'string' && val.startsWith('data:') && val.length > 4096) {
+    return '';
+  }
+  return val;
+};
+
+const compactUserForStorage = (u) => {
+  if (!u || typeof u !== 'object') return u;
+  return {
+    ...u,
+    profilePicture: compactMediaField(u.profilePicture),
+    avatar: compactMediaField(u.avatar),
+    coverImage: compactMediaField(u.coverImage),
+  };
+};
+
+const compactUsersDb = (db) => {
+  if (!db || typeof db !== 'object') return {};
+  const out = {};
+  Object.keys(db).forEach((k) => {
+    out[k] = compactUserForStorage(db[k]);
+  });
+  return out;
+};
+
+const safeSetStorage = (key, value) => {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch {
+    try {
+      const rawDb = localStorage.getItem('uvUsersDb');
+      if (rawDb) {
+        localStorage.setItem('uvUsersDb', JSON.stringify(compactUsersDb(JSON.parse(rawDb))));
+      }
+    } catch {}
+    try {
+      if (key === 'uvUser') {
+        localStorage.setItem('uvUser', JSON.stringify(compactUserForStorage(JSON.parse(value))));
+        return true;
+      }
+      if (key === 'uvUsersDb') {
+        localStorage.setItem('uvUsersDb', JSON.stringify(compactUsersDb(JSON.parse(value))));
+        return true;
+      }
+      localStorage.setItem(key, value);
+      return true;
+    } catch {
+      try {
+        localStorage.removeItem('uvCampusFeed');
+        localStorage.removeItem('uvNotes');
+        localStorage.setItem(key, value);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  }
+};
+
 const getTodayDateStr = () => getLocalDateStr();
 
 const toBase64Url = (obj) => {
@@ -220,16 +281,16 @@ export const getUsersDb = () => {
     },
   };
 
-  localStorage.setItem('uvUsersDb', JSON.stringify(initialDb));
+  safeSetStorage('uvUsersDb', JSON.stringify(compactUsersDb(initialDb)));
   return initialDb;
 };
 
 export const saveUserToDb = (userObj) => {
   if (!userObj || !userObj.email) return;
-  const db = getUsersDb();
+  const db = compactUsersDb(getUsersDb());
   const key = userObj.email.toLowerCase();
-  db[key] = { ...(db[key] || {}), ...userObj };
-  localStorage.setItem('uvUsersDb', JSON.stringify(db));
+  db[key] = compactUserForStorage({ ...(db[key] || {}), ...userObj });
+  safeSetStorage('uvUsersDb', JSON.stringify(db));
 };
 
 const defaultNotifications = [
@@ -288,21 +349,51 @@ export function AuthProvider({ children }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     return localStorage.getItem('uvSidebarCollapsed') === 'true';
   });
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  const [theme, setTheme] = useState(() => {
+    return localStorage.getItem('uvTheme') === 'dark' ? 'dark' : 'light';
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.classList.toggle('uv-dark', theme === 'dark');
+    safeSetStorage('uvTheme', theme);
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
 
   const toggleSidebar = () => {
     setSidebarCollapsed((prev) => {
       const next = !prev;
-      localStorage.setItem('uvSidebarCollapsed', String(next));
+      safeSetStorage('uvSidebarCollapsed', String(next));
       return next;
     });
   };
 
   // Notifications
+  const ONE_HOUR_MS = 60 * 60 * 1000;
+  const filterExpiredNotifications = useCallback((list) => {
+    if (!Array.isArray(list)) return [];
+    const now = Date.now();
+    return list.filter((n) => {
+      if (!n?.read || !n?.readAt) return true;
+      const ts = new Date(n.readAt).getTime();
+      return Number.isNaN(ts) || now - ts < ONE_HOUR_MS;
+    });
+  }, []);
+
   const [notificationsList, setNotificationsList] = useState(() => {
     const saved = localStorage.getItem('uvNotifications');
     if (saved) {
       try {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const now = Date.now();
+          return parsed.filter((n) => !n?.read || !n?.readAt || now - new Date(n.readAt).getTime() < ONE_HOUR_MS);
+        }
       } catch (e) {}
     }
     return defaultNotifications;
@@ -314,27 +405,112 @@ export function AuthProvider({ children }) {
     return defaultNotifications.filter((n) => !n.read).length;
   });
 
+  useEffect(() => {
+    const prune = () => {
+      setNotificationsList((prev) => {
+        const next = filterExpiredNotifications(prev);
+        if (next.length !== prev.length) {
+          safeSetStorage('uvNotifications', JSON.stringify(next));
+          return next;
+        }
+        return prev;
+      });
+    };
+    prune();
+    const timer = setInterval(prune, 30000);
+    return () => clearInterval(timer);
+  }, [filterExpiredNotifications]);
+
+  const normalizeNotif = useCallback((n) => {
+    const typeColorMap = {
+      note: { color: '#16A34A', bg: '#DCFCE7', icon: 'verified' },
+      warning: { color: '#D97706', bg: '#FEF3C7', icon: 'warning' },
+      follow: { color: '#7C3AED', bg: '#EDE9FE', icon: 'person_add' },
+      message: { color: '#2563EB', bg: '#EFF6FF', icon: 'chat_bubble' },
+      share: { color: '#EA580C', bg: '#FFEDD5', icon: 'share' },
+      call: { color: '#16A34A', bg: '#DCFCE7', icon: 'call' },
+    };
+    const style = typeColorMap[n.type] || { color: '#2563EB', bg: '#EFF6FF', icon: 'notifications' };
+    return {
+      ...n,
+      id: n._id || n.id || 'notif-' + Date.now(),
+      time: n.time || (n.createdAt ? new Date(n.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Just now'),
+      read: Boolean(n.read),
+      readAt: n.readAt || null,
+      color: n.color || style.color,
+      bg: n.bg || style.bg,
+      icon: n.icon || style.icon,
+    };
+  }, []);
+
   const addNotification = useCallback((notif) => {
-    const newNotif = {
+    const newNotif = normalizeNotif({
       id: 'notif-' + Date.now(),
       time: 'Just now',
       read: false,
-      color: notif.type === 'note' ? '#16A34A' : notif.type === 'warning' ? '#D97706' : '#2563EB',
-      bg: notif.type === 'note' ? '#DCFCE7' : notif.type === 'warning' ? '#FEF3C7' : '#EFF6FF',
-      icon: notif.type === 'note' ? 'verified' : notif.type === 'warning' ? 'warning' : 'notifications',
       ...notif,
-    };
+    });
 
     setNotificationsList((prev) => {
       const updated = [newNotif, ...prev];
-      localStorage.setItem('uvNotifications', JSON.stringify(updated));
+      safeSetStorage('uvNotifications', JSON.stringify(updated));
       return updated;
     });
 
     setUnreadNotifications((prev) => {
       const next = prev + 1;
-      localStorage.setItem('uvUnreadCount', String(next));
+      safeSetStorage('uvUnreadCount', String(next));
       return next;
+    });
+  }, [normalizeNotif]);
+
+  const prependServerNotification = useCallback((serverNotif) => {
+    if (!serverNotif) return;
+    const item = normalizeNotif(serverNotif);
+    setNotificationsList((prev) => {
+      if (prev.some((existing) => String(existing.id) === String(item.id))) return prev;
+      const updated = [item, ...prev];
+      safeSetStorage('uvNotifications', JSON.stringify(updated));
+      return updated;
+    });
+    if (!item.read) {
+      setUnreadNotifications((prev) => {
+        const next = prev + 1;
+        safeSetStorage('uvUnreadCount', String(next));
+        return next;
+      });
+    }
+  }, [normalizeNotif]);
+
+  const syncNotificationsFromServer = useCallback(async () => {
+    if (!token || !isTokenValid(token)) return;
+    try {
+      const { data } = await axios.get(`${API}/notifications`);
+      if (Array.isArray(data)) {
+        const normalized = data.map(normalizeNotif);
+        setNotificationsList(normalized);
+        safeSetStorage('uvNotifications', JSON.stringify(normalized));
+        const unread = normalized.filter((n) => !n.read).length;
+        setUnreadNotifications(unread);
+        safeSetStorage('uvUnreadCount', String(unread));
+      }
+    } catch {}
+  }, [token, normalizeNotif]);
+
+  const applyFollowSync = useCallback((payload) => {
+    if (!payload) return;
+    setUser((prev) => {
+      if (!prev || String(prev._id) !== String(payload.userId)) return prev;
+      const updated = {
+        ...prev,
+        ...(payload.followers !== undefined ? { followers: payload.followers } : {}),
+        ...(payload.following !== undefined ? { following: payload.following } : {}),
+        ...(payload.followerIds !== undefined ? { followerIds: payload.followerIds } : {}),
+        ...(payload.followingIds !== undefined ? { followingIds: payload.followingIds } : {}),
+      };
+      safeSetStorage('uvUser', JSON.stringify(updated));
+      saveUserToDb(updated);
+      return updated;
     });
   }, []);
 
@@ -372,10 +548,11 @@ export function AuthProvider({ children }) {
         if (r.data && r.data.email) {
           setUser((prev) => {
             const merged = { ...(prev || {}), ...r.data };
-            localStorage.setItem('uvUser', JSON.stringify(merged));
+            safeSetStorage('uvUser', JSON.stringify(merged));
             saveUserToDb(merged);
             return merged;
           });
+          syncNotificationsFromServer();
         }
       })
       .catch((err) => {
@@ -408,15 +585,19 @@ export function AuthProvider({ children }) {
     return () => axios.interceptors.response.eject(interceptor);
   }, [logout]);
 
-  const clearUnreadNotifications = () => {
+  const clearUnreadNotifications = useCallback(() => {
+    const nowIso = new Date().toISOString();
     setUnreadNotifications(0);
-    localStorage.setItem('uvUnreadCount', '0');
+    safeSetStorage('uvUnreadCount', '0');
     setNotificationsList((prev) => {
-      const updated = prev.map((n) => ({ ...n, read: true }));
-      localStorage.setItem('uvNotifications', JSON.stringify(updated));
+      const updated = prev.map((n) => ({ ...n, read: true, readAt: n.readAt || nowIso }));
+      safeSetStorage('uvNotifications', JSON.stringify(updated));
       return updated;
     });
-  };
+    if (token && isTokenValid(token)) {
+      axios.put(`${API}/notifications/read-all`).catch(() => {});
+    }
+  }, [token]);
 
   // Profile Edit Handler (followers/following counts cannot be manually edited)
   const updateProfile = async (profileData) => {
@@ -442,7 +623,7 @@ export function AuthProvider({ children }) {
         linkedin: safeProfileData.linkedin !== undefined ? safeProfileData.linkedin : prev.linkedin,
         portfolio: safeProfileData.portfolio !== undefined ? safeProfileData.portfolio : prev.portfolio,
       };
-      localStorage.setItem('uvUser', JSON.stringify(updated));
+      safeSetStorage('uvUser', JSON.stringify(updated));
       saveUserToDb(updated);
       return updated;
     });
@@ -471,9 +652,10 @@ export function AuthProvider({ children }) {
             const updated = {
               ...prev,
               following: data.currentUserFollowing ?? prev.following,
+              followers: data.currentUserFollowers ?? prev.followers,
               followingIds: data.followingIds ?? prev.followingIds,
             };
-            localStorage.setItem('uvUser', JSON.stringify(updated));
+            safeSetStorage('uvUser', JSON.stringify(updated));
             saveUserToDb(updated);
             return updated;
           });
@@ -502,7 +684,7 @@ export function AuthProvider({ children }) {
         following: nextFollowingCount,
         followingIds: nextFollowingIds,
       };
-      localStorage.setItem('uvUser', JSON.stringify(updated));
+      safeSetStorage('uvUser', JSON.stringify(updated));
       saveUserToDb(updated);
       return updated;
     });
@@ -528,12 +710,11 @@ export function AuthProvider({ children }) {
 
       if (statName === 'notesUploaded') {
         updates.vaultCount = Math.max(0, (Number(prev.vaultCount) || 0) + amount);
-        updates.xp = (Number(prev.xp) || 0) + 20;
       } else if (statName === 'vaultCount') {
         updates.notesUploaded = Math.max(0, (Number(prev.notesUploaded) || 0) + amount);
-      } else if (statName === 'feedCount') {
+      } else if (statName === 'feedCount' && amount > 0) {
         updates.xp = (Number(prev.xp) || 0) + 10;
-      } else if (statName === 'discussionsCount') {
+      } else if (statName === 'discussionsCount' && amount > 0) {
         updates.xp = (Number(prev.xp) || 0) + 10;
       }
 
@@ -542,13 +723,11 @@ export function AuthProvider({ children }) {
         ...updates,
       };
 
-      localStorage.setItem('uvUser', JSON.stringify(updated));
+      safeSetStorage('uvUser', JSON.stringify(updated));
       saveUserToDb(updated);
 
-      if (token && isTokenValid(token)) {
+      if (token && isTokenValid(token) && amount > 0) {
         const typeMap = {
-          notesUploaded: 'note',
-          vaultCount: 'note',
           feedCount: 'feed',
           discussionsCount: 'discussion',
         };
@@ -557,12 +736,46 @@ export function AuthProvider({ children }) {
           axios
             .post(`${API}/users/activity`, {
               type: activityType,
-              xp: statName.includes('note') ? 20 : 10,
+              xp: 10,
             })
             .catch(() => {});
         }
       }
 
+      return updated;
+    });
+  };
+
+  // Award +10 XP to the note author when a teacher verifies an uploaded note
+  const awardVerifiedNoteXp = (authorRef, xpAmount = 10) => {
+    if (!authorRef) return;
+    const authorId = typeof authorRef === 'object' ? authorRef._id : authorRef;
+    const authorEmail = typeof authorRef === 'object' ? authorRef.email?.toLowerCase() : null;
+
+    const db = getUsersDb();
+    let changed = false;
+    Object.keys(db).forEach((key) => {
+      const entry = db[key];
+      const matchesId = authorId && String(entry?._id) === String(authorId);
+      const matchesEmail = authorEmail && String(entry?.email || key).toLowerCase() === authorEmail;
+      if (matchesId || matchesEmail) {
+        db[key] = { ...entry, xp: (Number(entry.xp) || 0) + xpAmount };
+        changed = true;
+      }
+    });
+    if (changed) {
+      safeSetStorage('uvUsersDb', JSON.stringify(db));
+    }
+
+    setUser((prev) => {
+      if (!prev) return prev;
+      const matchesCurrent =
+        (authorId && String(prev._id) === String(authorId)) ||
+        (authorEmail && String(prev.email || '').toLowerCase() === authorEmail);
+      if (!matchesCurrent) return prev;
+      const updated = { ...prev, xp: (Number(prev.xp) || 0) + xpAmount };
+      safeSetStorage('uvUser', JSON.stringify(updated));
+      saveUserToDb(updated);
       return updated;
     });
   };
@@ -583,7 +796,7 @@ export function AuthProvider({ children }) {
             ? serverStats.solvedProblems
             : prev.solvedProblems,
         };
-        localStorage.setItem('uvUser', JSON.stringify(updated));
+        safeSetStorage('uvUser', JSON.stringify(updated));
         saveUserToDb(updated);
         return updated;
       }
@@ -608,7 +821,7 @@ export function AuthProvider({ children }) {
         solvedProblems: solvedList,
       };
 
-      localStorage.setItem('uvUser', JSON.stringify(updated));
+      safeSetStorage('uvUser', JSON.stringify(updated));
       saveUserToDb(updated);
 
       if (token && isTokenValid(token) && isNew) {
@@ -640,8 +853,8 @@ export function AuthProvider({ children }) {
           : data.user;
         setToken(data.token);
         setUser(enrichedUser);
-        localStorage.setItem('uvToken', data.token);
-        localStorage.setItem('uvUser', JSON.stringify(enrichedUser));
+        safeSetStorage('uvToken', data.token);
+        safeSetStorage('uvUser', JSON.stringify(enrichedUser));
         saveUserToDb(enrichedUser);
         axios.defaults.headers.common['Authorization'] = `Bearer ${data.token}`;
         return { user: enrichedUser, token: data.token };
@@ -664,11 +877,15 @@ export function AuthProvider({ children }) {
     }
 
     const offlineToken = createOfflineJwtToken(matchedUser._id);
-    const { password: _pw, ...safeUser } = matchedUser;
+    const { password: _pw, ...rawSafeUser } = matchedUser;
+    const safeUser = {
+      ...rawSafeUser,
+      streak: getEffectiveStreak(rawSafeUser.streak, rawSafeUser.lastProblemSolvedDate),
+    };
     setToken(offlineToken);
     setUser(safeUser);
-    localStorage.setItem('uvToken', offlineToken);
-    localStorage.setItem('uvUser', JSON.stringify(safeUser));
+    safeSetStorage('uvToken', offlineToken);
+    safeSetStorage('uvUser', JSON.stringify(safeUser));
     axios.defaults.headers.common['Authorization'] = `Bearer ${offlineToken}`;
     return { user: safeUser, token: offlineToken };
   };
@@ -689,8 +906,8 @@ export function AuthProvider({ children }) {
       if (data && data.user && data.token) {
         setToken(data.token);
         setUser(data.user);
-        localStorage.setItem('uvToken', data.token);
-        localStorage.setItem('uvUser', JSON.stringify(data.user));
+        safeSetStorage('uvToken', data.token);
+        safeSetStorage('uvUser', JSON.stringify(data.user));
         saveUserToDb(data.user);
         axios.defaults.headers.common['Authorization'] = `Bearer ${data.token}`;
         return data;
@@ -755,8 +972,8 @@ export function AuthProvider({ children }) {
     const offlineToken = createOfflineJwtToken(safeUser._id);
     setToken(offlineToken);
     setUser(safeUser);
-    localStorage.setItem('uvToken', offlineToken);
-    localStorage.setItem('uvUser', JSON.stringify(safeUser));
+    safeSetStorage('uvToken', offlineToken);
+    safeSetStorage('uvUser', JSON.stringify(safeUser));
     axios.defaults.headers.common['Authorization'] = `Bearer ${offlineToken}`;
     return { user: safeUser, token: offlineToken };
   };
@@ -777,6 +994,7 @@ export function AuthProvider({ children }) {
         register,
         logout,
         incrementStat,
+        awardVerifiedNoteXp,
         markProblemSolved,
         updateProfile,
         followUser,
@@ -784,9 +1002,17 @@ export function AuthProvider({ children }) {
         clearUnreadNotifications,
         notificationsList,
         addNotification,
+        prependServerNotification,
+        syncNotificationsFromServer,
+        applyFollowSync,
         sidebarCollapsed,
         toggleSidebar,
         setSidebarCollapsed,
+        mobileNavOpen,
+        setMobileNavOpen,
+        theme,
+        setTheme,
+        toggleTheme,
       }}
     >
       {children}

@@ -1,4 +1,4 @@
-// 25 Curated Foundational DSA Problems with multi-language starter codes and test cases
+// 25 Curated Foundational DSA Problems (C++ Only - Blank Editor by Default)
 
 export const problems = [
   {
@@ -12,12 +12,7 @@ export const problems = [
     sampleInput: 'nums = [3, 7, 2, 9, 5]',
     sampleOutput: '9',
     explanation: 'The maximum value in [3, 7, 2, 9, 5] is 9.',
-    starterCodes: {
-      'Python 3': `def findLargest(nums):\n    # Write your code here\n    return max(nums)\n`,
-      'JavaScript': `function findLargest(nums) {\n    // Write your code here\n    return Math.max(...nums);\n}\n`,
-      'C++': `#include <vector>\n#include <algorithm>\n\nint findLargest(std::vector<int>& nums) {\n    // Write your C++ code here\n    return *std::max_element(nums.begin(), nums.end());\n}\n`,
-      'Java': `public class Solution {\n    public static int findLargest(int[] nums) {\n        // Write your Java code here\n        int max = nums[0];\n        for (int n : nums) if (n > max) max = n;\n        return max;\n    }\n}\n`,
-    },
+    cppSignature: 'int findLargest(std::vector<int>& nums)',
     testCases: [
       { input: [[3, 7, 2, 9, 5]], expected: 9 },
       { input: [[-10, -3, -20, -2]], expected: -2 },
@@ -36,12 +31,7 @@ export const problems = [
     sampleInput: 'n = 6',
     sampleOutput: '8',
     explanation: 'F(0)=0, F(1)=1, F(2)=1, F(3)=2, F(4)=3, F(5)=5, F(6)=8.',
-    starterCodes: {
-      'Python 3': `def fibonacci(n):\n    # Write your code here\n    if n <= 1: return n\n    a, b = 0, 1\n    for _ in range(2, n + 1):\n        a, b = b, a + b\n    return b\n`,
-      'JavaScript': `function fibonacci(n) {\n    // Write your code here\n    if (n <= 1) return n;\n    let a = 0, b = 1;\n    for (let i = 2; i <= n; i++) {\n        let temp = a + b;\n        a = b;\n        b = temp;\n    }\n    return b;\n}\n`,
-      'C++': `int fibonacci(int n) {\n    if (n <= 1) return n;\n    int a = 0, b = 1;\n    for (int i = 2; i <= n; i++) {\n        int c = a + b;\n        a = b;\n        b = c;\n    }\n    return b;\n}\n`,
-      'Java': `public class Solution {\n    public static int fibonacci(int n) {\n        if (n <= 1) return n;\n        int a = 0, b = 1;\n        for (int i = 2; i <= n; i++) {\n            int c = a + b;\n            a = b;\n            b = c;\n        }\n        return b;\n    }\n}\n`,
-    },
+    cppSignature: 'int fibonacci(int n)',
     testCases: [
       { input: [6], expected: 8 },
       { input: [0], expected: 0 },
@@ -61,12 +51,7 @@ export const problems = [
     sampleInput: 's = "univibe"',
     sampleOutput: '"ebivinu"',
     explanation: 'Characters in "univibe" are reversed to produce "ebivinu".',
-    starterCodes: {
-      'Python 3': `def reverseString(s):\n    # Write your code here\n    return s[::-1]\n`,
-      'JavaScript': `function reverseString(s) {\n    // Write your code here\n    return s.split('').reverse().join('');\n}\n`,
-      'C++': `#include <string>\n#include <algorithm>\n\nstd::string reverseString(std::string s) {\n    std::reverse(s.begin(), s.end());\n    return s;\n}\n`,
-      'Java': `public class Solution {\n    public static String reverseString(String s) {\n        return new StringBuilder(s).reverse().toString();\n    }\n}\n`,
-    },
+    cppSignature: 'std::string reverseString(std::string s)',
     testCases: [
       { input: ['univibe'], expected: 'ebivinu' },
       { input: ['hello'], expected: 'olleh' },
@@ -85,12 +70,7 @@ export const problems = [
     sampleInput: 's = "racecar"',
     sampleOutput: 'true',
     explanation: '"racecar" reads the same forward and backward.',
-    starterCodes: {
-      'Python 3': `def isPalindrome(s):\n    # Write your code here\n    clean = [c.lower() for c in s if c.isalnum()]\n    return clean == clean[::-1]\n`,
-      'JavaScript': `function isPalindrome(s) {\n    // Write your code here\n    const clean = s.toLowerCase().replace(/[^a-z0-9]/g, '');\n    return clean === clean.split('').reverse().join('');\n}\n`,
-      'C++': `#include <string>\n#include <cctype>\n\nbool isPalindrome(std::string s) {\n    std::string clean = "";\n    for (char c : s) if (isalnum(c)) clean += tolower(c);\n    int l = 0, r = clean.size() - 1;\n    while (l < r) {\n        if (clean[l++] != clean[r--]) return false;\n    }\n    return true;\n}\n`,
-      'Java': `public class Solution {\n    public static boolean isPalindrome(String s) {\n        String clean = s.replaceAll("[^a-zA-Z0-9]", "").toLowerCase();\n        return clean.equals(new StringBuilder(clean).reverse().toString());\n    }\n}\n`,
-    },
+    cppSignature: 'bool isPalindrome(std::string s)',
     testCases: [
       { input: ['racecar'], expected: true },
       { input: ['hello'], expected: false },
@@ -109,12 +89,7 @@ export const problems = [
     sampleInput: 'n = 5',
     sampleOutput: '120',
     explanation: '5! = 5 * 4 * 3 * 2 * 1 = 120.',
-    starterCodes: {
-      'Python 3': `def factorial(n):\n    # Write your code here\n    res = 1\n    for i in range(2, n + 1):\n        res *= i\n    return res\n`,
-      'JavaScript': `function factorial(n) {\n    // Write your code here\n    let res = 1;\n    for (let i = 2; i <= n; i++) res *= i;\n    return res;\n}\n`,
-      'C++': `long long factorial(int n) {\n    long long res = 1;\n    for (int i = 2; i <= n; i++) res *= i;\n    return res;\n}\n`,
-      'Java': `public class Solution {\n    public static long factorial(int n) {\n        long res = 1;\n        for (int i = 2; i <= n; i++) res *= i;\n        return res;\n    }\n}\n`,
-    },
+    cppSignature: 'long long factorial(int n)',
     testCases: [
       { input: [5], expected: 120 },
       { input: [0], expected: 1 },
@@ -133,12 +108,7 @@ export const problems = [
     sampleInput: 'nums = [2, 7, 11, 15], target = 9',
     sampleOutput: '[0, 1]',
     explanation: 'Because nums[0] + nums[1] == 2 + 7 == 9, we return [0, 1].',
-    starterCodes: {
-      'Python 3': `def twoSum(nums, target):\n    # Write your code here\n    seen = {}\n    for i, n in enumerate(nums):\n        diff = target - n\n        if diff in seen:\n            return [seen[diff], i]\n        seen[n] = i\n    return []\n`,
-      'JavaScript': `function twoSum(nums, target) {\n    const seen = new Map();\n    for (let i = 0; i < nums.length; i++) {\n        const diff = target - nums[i];\n        if (seen.has(diff)) return [seen.get(diff), i];\n        seen.set(nums[i], i);\n    }\n    return [];\n}\n`,
-      'C++': `#include <vector>\n#include <unordered_map>\n\nstd::vector<int> twoSum(std::vector<int>& nums, int target) {\n    std::unordered_map<int, int> seen;\n    for (int i = 0; i < nums.size(); i++) {\n        int diff = target - nums[i];\n        if (seen.count(diff)) return {seen[diff], i};\n        seen[nums[i]] = i;\n    }\n    return {};\n}\n`,
-      'Java': `import java.util.*;\n\npublic class Solution {\n    public static int[] twoSum(int[] nums, int target) {\n        Map<Integer, Integer> map = new HashMap<>();\n        for (int i = 0; i < nums.length; i++) {\n            int diff = target - nums[i];\n            if (map.containsKey(diff)) return new int[] { map.get(diff), i };\n            map.put(nums[i], i);\n        }\n        return new int[]{};\n    }\n}\n`,
-    },
+    cppSignature: 'std::vector<int> twoSum(std::vector<int>& nums, int target)',
     testCases: [
       { input: [[2, 7, 11, 15], 9], expected: [0, 1] },
       { input: [[3, 2, 4], 6], expected: [1, 2] },
@@ -157,12 +127,7 @@ export const problems = [
     sampleInput: 's = "Stanford University"',
     sampleOutput: '6',
     explanation: 'The vowels are a, o, U, i, e, i -> total 6 vowels.',
-    starterCodes: {
-      'Python 3': `def countVowels(s):\n    # Write your code here\n    vowels = set("aeiouAEIOU")\n    return sum(1 for c in s if c in vowels)\n`,
-      'JavaScript': `function countVowels(s) {\n    const match = s.match(/[aeiou]/gi);\n    return match ? match.length : 0;\n}\n`,
-      'C++': `#include <string>\n\nint countVowels(std::string s) {\n    int count = 0;\n    for (char c : s) {\n        char l = tolower(c);\n        if (l == 'a' || l == 'e' || l == 'i' || l == 'o' || l == 'u') count++;\n    }\n    return count;\n}\n`,
-      'Java': `public class Solution {\n    public static int countVowels(String s) {\n        int c = 0;\n        for (char ch : s.toLowerCase().toCharArray()) {\n            if ("aeiou".indexOf(ch) != -1) c++;\n        }\n        return c;\n    }\n}\n`,
-    },
+    cppSignature: 'int countVowels(std::string s)',
     testCases: [
       { input: ['Stanford University'], expected: 6 },
       { input: ['xyz'], expected: 0 },
@@ -181,12 +146,7 @@ export const problems = [
     sampleInput: 'n = 14',
     sampleOutput: '"Even"',
     explanation: '14 is evenly divisible by 2.',
-    starterCodes: {
-      'Python 3': `def checkEvenOdd(n):\n    # Write your code here\n    return "Even" if n % 2 == 0 else "Odd"\n`,
-      'JavaScript': `function checkEvenOdd(n) {\n    return n % 2 === 0 ? "Even" : "Odd";\n}\n`,
-      'C++': `#include <string>\n\nstd::string checkEvenOdd(int n) {\n    return (n % 2 == 0) ? "Even" : "Odd";\n}\n`,
-      'Java': `public class Solution {\n    public static String checkEvenOdd(int n) {\n        return (n % 2 == 0) ? "Even" : "Odd";\n    }\n}\n`,
-    },
+    cppSignature: 'std::string checkEvenOdd(int n)',
     testCases: [
       { input: [14], expected: 'Even' },
       { input: [7], expected: 'Odd' },
@@ -205,12 +165,7 @@ export const problems = [
     sampleInput: 'nums = [1, 2, 3, 4, 5]',
     sampleOutput: '15',
     explanation: '1 + 2 + 3 + 4 + 5 = 15.',
-    starterCodes: {
-      'Python 3': `def arraySum(nums):\n    # Write your code here\n    return sum(nums)\n`,
-      'JavaScript': `function arraySum(nums) {\n    return nums.reduce((a, b) => a + b, 0);\n}\n`,
-      'C++': `#include <vector>\n#include <numeric>\n\nint arraySum(std::vector<int>& nums) {\n    return std::accumulate(nums.begin(), nums.end(), 0);\n}\n`,
-      'Java': `public class Solution {\n    public static int arraySum(int[] nums) {\n        int sum = 0;\n        for (int n : nums) sum += n;\n        return sum;\n    }\n}\n`,
-    },
+    cppSignature: 'int arraySum(std::vector<int>& nums)',
     testCases: [
       { input: [[1, 2, 3, 4, 5]], expected: 15 },
       { input: [[-5, 5, 0]], expected: 0 },
@@ -229,12 +184,7 @@ export const problems = [
     sampleInput: 'nums = [18, 4, 92, 1, 35]',
     sampleOutput: '1',
     explanation: '1 is the smallest value in the array.',
-    starterCodes: {
-      'Python 3': `def findSmallest(nums):\n    # Write your code here\n    return min(nums)\n`,
-      'JavaScript': `function findSmallest(nums) {\n    return Math.min(...nums);\n}\n`,
-      'C++': `#include <vector>\n#include <algorithm>\n\nint findSmallest(std::vector<int>& nums) {\n    return *std::min_element(nums.begin(), nums.end());\n}\n`,
-      'Java': `public class Solution {\n    public static int findSmallest(int[] nums) {\n        int min = nums[0];\n        for (int n : nums) if (n < min) min = n;\n        return min;\n    }\n}\n`,
-    },
+    cppSignature: 'int findSmallest(std::vector<int>& nums)',
     testCases: [
       { input: [[18, 4, 92, 1, 35]], expected: 1 },
       { input: [[-100, -2, 5]], expected: -100 },
@@ -253,12 +203,7 @@ export const problems = [
     sampleInput: 'nums = [10, 20, 30, 40, 50], target = 30',
     sampleOutput: '2',
     explanation: 'Element 30 is present at index 2.',
-    starterCodes: {
-      'Python 3': `def linearSearch(nums, target):\n    # Write your code here\n    for i, n in enumerate(nums):\n        if n == target: return i\n    return -1\n`,
-      'JavaScript': `function linearSearch(nums, target) {\n    for (let i = 0; i < nums.length; i++) {\n        if (nums[i] === target) return i;\n    }\n    return -1;\n}\n`,
-      'C++': `#include <vector>\n\nint linearSearch(std::vector<int>& nums, int target) {\n    for (int i = 0; i < nums.size(); i++) {\n        if (nums[i] == target) return i;\n    }\n    return -1;\n}\n`,
-      'Java': `public class Solution {\n    public static int linearSearch(int[] nums, int target) {\n        for (int i = 0; i < nums.length; i++) {\n            if (nums[i] == target) return i;\n        }\n        return -1;\n    }\n}\n`,
-    },
+    cppSignature: 'int linearSearch(std::vector<int>& nums, int target)',
     testCases: [
       { input: [[10, 20, 30, 40, 50], 30], expected: 2 },
       { input: [[1, 2, 3], 99], expected: -1 },
@@ -271,18 +216,13 @@ export const problems = [
     title: '12. Binary Search',
     difficulty: 'Easy',
     topic: 'Searching',
-    xp: 15,
+    xp: 10,
     endorsed: 'Freshman Core',
     description: 'Given a sorted array of integers `nums` in ascending order and a target value `target`, return the index of `target` in O(log n) time. If `target` does not exist, return -1.',
     sampleInput: 'nums = [-1, 0, 3, 5, 9, 12], target = 9',
     sampleOutput: '4',
     explanation: '9 exists in nums and its index is 4.',
-    starterCodes: {
-      'Python 3': `def binarySearch(nums, target):\n    # Write your code here\n    l, r = 0, len(nums) - 1\n    while l <= r:\n        mid = (l + r) // 2\n        if nums[mid] == target:\n            return mid\n        elif nums[mid] < target:\n            l = mid + 1\n        else:\n            r = mid - 1\n    return -1\n`,
-      'JavaScript': `function binarySearch(nums, target) {\n    let l = 0, r = nums.length - 1;\n    while (l <= r) {\n        const mid = Math.floor((l + r) / 2);\n        if (nums[mid] === target) return mid;\n        if (nums[mid] < target) l = mid + 1;\n        else r = mid - 1;\n    }\n    return -1;\n}\n`,
-      'C++': `#include <vector>\n\nint binarySearch(std::vector<int>& nums, int target) {\n    int l = 0, r = nums.size() - 1;\n    while (l <= r) {\n        int mid = l + (r - l) / 2;\n        if (nums[mid] == target) return mid;\n        if (nums[mid] < target) l = mid + 1;\n        else r = mid - 1;\n    }\n    return -1;\n}\n`,
-      'Java': `public class Solution {\n    public static int binarySearch(int[] nums, int target) {\n        int l = 0, r = nums.length - 1;\n        while (l <= r) {\n            int mid = l + (r - l) / 2;\n            if (nums[mid] == target) return mid;\n            if (nums[mid] < target) l = mid + 1;\n            else r = mid - 1;\n        }\n        return -1;\n    }\n}\n`,
-    },
+    cppSignature: 'int binarySearch(std::vector<int>& nums, int target)',
     testCases: [
       { input: [[-1, 0, 3, 5, 9, 12], 9], expected: 4 },
       { input: [[-1, 0, 3, 5, 9, 12], 2], expected: -1 },
@@ -301,12 +241,7 @@ export const problems = [
     sampleInput: 'n = 17',
     sampleOutput: 'true',
     explanation: '17 is only divisible by 1 and 17, so it is prime.',
-    starterCodes: {
-      'Python 3': `def isPrime(n):\n    # Write your code here\n    if n <= 1: return False\n    for i in range(2, int(n ** 0.5) + 1):\n        if n % i == 0: return False\n    return True\n`,
-      'JavaScript': `function isPrime(n) {\n    if (n <= 1) return false;\n    for (let i = 2; i * i <= n; i++) {\n        if (n % i === 0) return false;\n    }\n    return true;\n}\n`,
-      'C++': `bool isPrime(int n) {\n    if (n <= 1) return false;\n    for (int i = 2; i * i <= n; i++) {\n        if (n % i == 0) return false;\n    }\n    return true;\n}\n`,
-      'Java': `public class Solution {\n    public static boolean isPrime(int n) {\n        if (n <= 1) return false;\n        for (int i = 2; i * i <= n; i++) {\n            if (n % i == 0) return false;\n        }\n        return true;\n    }\n}\n`,
-    },
+    cppSignature: 'bool isPrime(int n)',
     testCases: [
       { input: [17], expected: true },
       { input: [4], expected: false },
@@ -326,12 +261,7 @@ export const problems = [
     sampleInput: 'n = 15',
     sampleOutput: '"FizzBuzz"',
     explanation: '15 is divisible by both 3 and 5.',
-    starterCodes: {
-      'Python 3': `def fizzBuzz(n):\n    # Write your code here\n    if n % 15 == 0: return "FizzBuzz"\n    if n % 3 == 0: return "Fizz"\n    if n % 5 == 0: return "Buzz"\n    return str(n)\n`,
-      'JavaScript': `function fizzBuzz(n) {\n    if (n % 15 === 0) return "FizzBuzz";\n    if (n % 3 === 0) return "Fizz";\n    if (n % 5 === 0) return "Buzz";\n    return String(n);\n}\n`,
-      'C++': `#include <string>\n\nstd::string fizzBuzz(int n) {\n    if (n % 15 == 0) return "FizzBuzz";\n    if (n % 3 == 0) return "Fizz";\n    if (n % 5 == 0) return "Buzz";\n    return std::to_string(n);\n}\n`,
-      'Java': `public class Solution {\n    public static String fizzBuzz(int n) {\n        if (n % 15 == 0) return "FizzBuzz";\n        if (n % 3 == 0) return "Fizz";\n        if (n % 5 == 0) return "Buzz";\n        return String.valueOf(n);\n    }\n}\n`,
-    },
+    cppSignature: 'std::string fizzBuzz(int n)',
     testCases: [
       { input: [15], expected: 'FizzBuzz' },
       { input: [9], expected: 'Fizz' },
@@ -351,12 +281,7 @@ export const problems = [
     sampleInput: 'n = 16',
     sampleOutput: 'true',
     explanation: '2^4 = 16.',
-    starterCodes: {
-      'Python 3': `def isPowerOfTwo(n):\n    # Write your code here\n    return n > 0 and (n & (n - 1)) == 0\n`,
-      'JavaScript': `function isPowerOfTwo(n) {\n    return n > 0 && (n & (n - 1)) === 0;\n}\n`,
-      'C++': `bool isPowerOfTwo(int n) {\n    return n > 0 && (n & (n - 1)) == 0;\n}\n`,
-      'Java': `public class Solution {\n    public static boolean isPowerOfTwo(int n) {\n        return n > 0 && (n & (n - 1)) == 0;\n    }\n}\n`,
-    },
+    cppSignature: 'bool isPowerOfTwo(int n)',
     testCases: [
       { input: [16], expected: true },
       { input: [3], expected: false },
@@ -370,18 +295,13 @@ export const problems = [
     title: '16. Find Second Largest Element',
     difficulty: 'Easy',
     topic: 'Arrays',
-    xp: 15,
+    xp: 10,
     endorsed: 'Freshman Core',
     description: 'Given an array of integers `nums`, find and return the second largest distinct element in the array. If no second largest exists, return -1.',
     sampleInput: 'nums = [12, 35, 1, 10, 34, 1]',
     sampleOutput: '34',
     explanation: 'The largest element is 35 and the second largest is 34.',
-    starterCodes: {
-      'Python 3': `def secondLargest(nums):\n    # Write your code here\n    unique = sorted(list(set(nums)))\n    return unique[-2] if len(unique) >= 2 else -1\n`,
-      'JavaScript': `function secondLargest(nums) {\n    const unique = [...new Set(nums)].sort((a, b) => a - b);\n    return unique.length >= 2 ? unique[unique.length - 2] : -1;\n}\n`,
-      'C++': `#include <vector>\n#include <set>\n\nint secondLargest(std::vector<int>& nums) {\n    std::set<int> s(nums.begin(), nums.end());\n    if (s.size() < 2) return -1;\n    auto it = s.rbegin();\n    it++;\n    return *it;\n}\n`,
-      'Java': `import java.util.*;\n\npublic class Solution {\n    public static int secondLargest(int[] nums) {\n        TreeSet<Integer> set = new TreeSet<>();\n        for (int n : nums) set.add(n);\n        if (set.size() < 2) return -1;\n        set.pollLast();\n        return set.last();\n    }\n}\n`,
-    },
+    cppSignature: 'int secondLargest(std::vector<int>& nums)',
     testCases: [
       { input: [[12, 35, 1, 10, 34, 1]], expected: 34 },
       { input: [[10, 10, 10]], expected: -1 },
@@ -400,12 +320,7 @@ export const problems = [
     sampleInput: 's = "anagram", t = "nagaram"',
     sampleOutput: 'true',
     explanation: '"nagaram" contains the exact same characters with the same frequencies as "anagram".',
-    starterCodes: {
-      'Python 3': `def isAnagram(s, t):\n    # Write your code here\n    return sorted(s) == sorted(t)\n`,
-      'JavaScript': `function isAnagram(s, t) {\n    return s.split('').sort().join('') === t.split('').sort().join('');\n}\n`,
-      'C++': `#include <string>\n#include <algorithm>\n\nbool isAnagram(std::string s, std::string t) {\n    std::sort(s.begin(), s.end());\n    std::sort(t.begin(), t.end());\n    return s == t;\n}\n`,
-      'Java': `import java.util.Arrays;\n\npublic class Solution {\n    public static boolean isAnagram(String s, String t) {\n        char[] a = s.toCharArray();\n        char[] b = t.toCharArray();\n        Arrays.sort(a);\n        Arrays.sort(b);\n        return Arrays.equals(a, b);\n    }\n}\n`,
-    },
+    cppSignature: 'bool isAnagram(std::string s, std::string t)',
     testCases: [
       { input: ['anagram', 'nagaram'], expected: true },
       { input: ['rat', 'car'], expected: false },
@@ -424,12 +339,7 @@ export const problems = [
     sampleInput: 'n = 58249',
     sampleOutput: '5',
     explanation: '58249 has 5 digits.',
-    starterCodes: {
-      'Python 3': `def countDigits(n):\n    # Write your code here\n    return len(str(abs(n)))\n`,
-      'JavaScript': `function countDigits(n) {\n    return String(Math.abs(n)).length;\n}\n`,
-      'C++': `#include <string>\n#include <cmath>\n\nint countDigits(int n) {\n    return std::to_string(std::abs(n)).length();\n}\n`,
-      'Java': `public class Solution {\n    public static int countDigits(int n) {\n        return String.valueOf(Math.abs((long)n)).length();\n    }\n}\n`,
-    },
+    cppSignature: 'int countDigits(int n)',
     testCases: [
       { input: [58249], expected: 5 },
       { input: [0], expected: 1 },
@@ -448,12 +358,7 @@ export const problems = [
     sampleInput: 'n = 432',
     sampleOutput: '9',
     explanation: '4 + 3 + 2 = 9.',
-    starterCodes: {
-      'Python 3': `def sumDigits(n):\n    # Write your code here\n    return sum(int(d) for d in str(abs(n)))\n`,
-      'JavaScript': `function sumDigits(n) {\n    return String(Math.abs(n)).split('').reduce((sum, d) => sum + Number(d), 0);\n}\n`,
-      'C++': `#include <cmath>\n\nint sumDigits(int n) {\n    n = std::abs(n);\n    int sum = 0;\n    while (n > 0) {\n        sum += n % 10;\n        n /= 10;\n    }\n    return sum;\n}\n`,
-      'Java': `public class Solution {\n    public static int sumDigits(int n) {\n        n = Math.abs(n);\n        int sum = 0;\n        while (n > 0) {\n            sum += n % 10;\n            n /= 10;\n        }\n        return sum;\n    }\n}\n`,
-    },
+    cppSignature: 'int sumDigits(int n)',
     testCases: [
       { input: [432], expected: 9 },
       { input: [1000], expected: 1 },
@@ -466,18 +371,13 @@ export const problems = [
     title: '20. Remove Duplicates from Sorted Array',
     difficulty: 'Easy',
     topic: 'Arrays',
-    xp: 15,
+    xp: 10,
     endorsed: 'Freshman Core',
     description: 'Given an integer array `nums` sorted in non-decreasing order, return the array with all duplicate values removed such that each element appears only once.',
     sampleInput: 'nums = [1, 1, 2, 3, 3, 4]',
     sampleOutput: '[1, 2, 3, 4]',
     explanation: 'The unique sorted elements are [1, 2, 3, 4].',
-    starterCodes: {
-      'Python 3': `def removeDuplicates(nums):\n    # Write your code here\n    return sorted(list(set(nums)))\n`,
-      'JavaScript': `function removeDuplicates(nums) {\n    return [...new Set(nums)];\n}\n`,
-      'C++': `#include <vector>\n#include <algorithm>\n\nstd::vector<int> removeDuplicates(std::vector<int>& nums) {\n    std::vector<int> res;\n    for (int n : nums) {\n        if (res.empty() || res.back() != n) res.push_back(n);\n    }\n    return res;\n}\n`,
-      'Java': `import java.util.*;\n\npublic class Solution {\n    public static int[] removeDuplicates(int[] nums) {\n        Set<Integer> set = new LinkedHashSet<>();\n        for (int n : nums) set.add(n);\n        return set.stream().mapToInt(Integer::intValue).toArray();\n    }\n}\n`,
-    },
+    cppSignature: 'std::vector<int> removeDuplicates(std::vector<int>& nums)',
     testCases: [
       { input: [[1, 1, 2, 3, 3, 4]], expected: [1, 2, 3, 4] },
       { input: [[0, 0, 1, 1, 1, 2, 2, 3, 3, 4]], expected: [0, 1, 2, 3, 4] },
@@ -490,18 +390,13 @@ export const problems = [
     title: '21. Merge Two Sorted Arrays',
     difficulty: 'Easy',
     topic: 'Arrays',
-    xp: 15,
+    xp: 10,
     endorsed: 'Freshman Core',
     description: 'Given two sorted integer arrays `arr1` and `arr2`, merge them into a single sorted array and return it.',
     sampleInput: 'arr1 = [1, 3, 5], arr2 = [2, 4, 6]',
     sampleOutput: '[1, 2, 3, 4, 5, 6]',
     explanation: 'Merging [1, 3, 5] and [2, 4, 6] produces [1, 2, 3, 4, 5, 6].',
-    starterCodes: {
-      'Python 3': `def mergeSorted(arr1, arr2):\n    # Write your code here\n    return sorted(arr1 + arr2)\n`,
-      'JavaScript': `function mergeSorted(arr1, arr2) {\n    return [...arr1, ...arr2].sort((a, b) => a - b);\n}\n`,
-      'C++': `#include <vector>\n#include <algorithm>\n\nstd::vector<int> mergeSorted(std::vector<int>& arr1, std::vector<int>& arr2) {\n    std::vector<int> res = arr1;\n    res.insert(res.end(), arr2.begin(), arr2.end());\n    std::sort(res.begin(), res.end());\n    return res;\n}\n`,
-      'Java': `import java.util.*;\n\npublic class Solution {\n    public static int[] mergeSorted(int[] arr1, int[] arr2) {\n        int[] res = new int[arr1.length + arr2.length];\n        System.arraycopy(arr1, 0, res, 0, arr1.length);\n        System.arraycopy(arr2, 0, res, arr1.length, arr2.length);\n        Arrays.sort(res);\n        return res;\n    }\n}\n`,
-    },
+    cppSignature: 'std::vector<int> mergeSorted(std::vector<int>& arr1, std::vector<int>& arr2)',
     testCases: [
       { input: [[1, 3, 5], [2, 4, 6]], expected: [1, 2, 3, 4, 5, 6] },
       { input: [[10], [5, 15]], expected: [5, 10, 15] },
@@ -514,18 +409,13 @@ export const problems = [
     title: '22. Find Missing Number (1 to N)',
     difficulty: 'Easy',
     topic: 'Math',
-    xp: 15,
+    xp: 10,
     endorsed: 'Collegiate Core',
     description: 'You are given an array `nums` containing n distinct numbers taken from the range 1 to n + 1. Return the one number that is missing from the array.',
     sampleInput: 'nums = [1, 2, 4, 5, 6]',
     sampleOutput: '3',
     explanation: 'The numbers range from 1 to 6. 3 is the missing number.',
-    starterCodes: {
-      'Python 3': `def missingNumber(nums):\n    # Write your code here\n    n = len(nums) + 1\n    expected = n * (n + 1) // 2\n    return expected - sum(nums)\n`,
-      'JavaScript': `function missingNumber(nums) {\n    const n = nums.length + 1;\n    const expected = (n * (n + 1)) / 2;\n    const sum = nums.reduce((a, b) => a + b, 0);\n    return expected - sum;\n}\n`,
-      'C++': `#include <vector>\n#include <numeric>\n\nint missingNumber(std::vector<int>& nums) {\n    long long n = nums.size() + 1;\n    long long expected = n * (n + 1) / 2;\n    long long sum = std::accumulate(nums.begin(), nums.end(), 0LL);\n    return expected - sum;\n}\n`,
-      'Java': `public class Solution {\n    public static int missingNumber(int[] nums) {\n        int n = nums.length + 1;\n        int expected = n * (n + 1) / 2;\n        int sum = 0;\n        for (int x : nums) sum += x;\n        return expected - sum;\n    }\n}\n`,
-    },
+    cppSignature: 'int missingNumber(std::vector<int>& nums)',
     testCases: [
       { input: [[1, 2, 4, 5, 6]], expected: 3 },
       { input: [[2, 3, 1, 5]], expected: 4 },
@@ -544,12 +434,7 @@ export const problems = [
     sampleInput: 's = "welcome to stanford code arena"',
     sampleOutput: '"Welcome To Stanford Code Arena"',
     explanation: 'Every word in the sentence has its initial letter capitalized.',
-    starterCodes: {
-      'Python 3': `def titleCase(s):\n    # Write your code here\n    return s.title()\n`,
-      'JavaScript': `function titleCase(s) {\n    return s.toLowerCase().split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');\n}\n`,
-      'C++': `#include <string>\n#include <cctype>\n\nstd::string titleCase(std::string s) {\n    bool capitalize = true;\n    for (int i = 0; i < s.length(); i++) {\n        if (isspace(s[i])) capitalize = true;\n        else if (capitalize) {\n            s[i] = toupper(s[i]);\n            capitalize = false;\n        } else {\n            s[i] = tolower(s[i]);\n        }\n    }\n    return s;\n}\n`,
-      'Java': `public class Solution {\n    public static String titleCase(String s) {\n        String[] words = s.toLowerCase().split(" ");\n        StringBuilder sb = new StringBuilder();\n        for (int i = 0; i < words.length; i++) {\n            if (words[i].length() > 0) {\n                sb.append(Character.toUpperCase(words[i].charAt(0))).append(words[i].substring(1));\n            }\n            if (i < words.length - 1) sb.append(" ");\n        }\n        return sb.toString();\n    }\n}\n`,
-    },
+    cppSignature: 'std::string titleCase(std::string s)',
     testCases: [
       { input: ['welcome to stanford code arena'], expected: 'Welcome To Stanford Code Arena' },
       { input: ['HELLO WORLD'], expected: 'Hello World' },
@@ -568,12 +453,7 @@ export const problems = [
     sampleInput: 'nums = [1, 2, 3, 5, 7]',
     sampleOutput: 'true',
     explanation: 'The elements are strictly increasing or non-decreasing.',
-    starterCodes: {
-      'Python 3': `def isSorted(nums):\n    # Write your code here\n    return all(nums[i] <= nums[i+1] for i in range(len(nums) - 1))\n`,
-      'JavaScript': `function isSorted(nums) {\n    for (let i = 0; i < nums.length - 1; i++) {\n        if (nums[i] > nums[i + 1]) return false;\n    }\n    return true;\n}\n`,
-      'C++': `#include <vector>\n\nbool isSorted(std::vector<int>& nums) {\n    for (size_t i = 0; i + 1 < nums.size(); i++) {\n        if (nums[i] > nums[i + 1]) return false;\n    }\n    return true;\n}\n`,
-      'Java': `public class Solution {\n    public static boolean isSorted(int[] nums) {\n        for (int i = 0; i < nums.length - 1; i++) {\n            if (nums[i] > nums[i + 1]) return false;\n        }\n        return true;\n    }\n}\n`,
-    },
+    cppSignature: 'bool isSorted(std::vector<int>& nums)',
     testCases: [
       { input: [[1, 2, 3, 5, 7]], expected: true },
       { input: [[1, 3, 2]], expected: false },
@@ -586,18 +466,13 @@ export const problems = [
     title: '25. Maximum Subarray Sum (Kadane\'s Algorithm)',
     difficulty: 'Medium',
     topic: 'Dynamic Programming',
-    xp: 25,
+    xp: 10,
     endorsed: 'Varsity Core',
     description: 'Given an integer array `nums`, find the subarray with the largest sum, and return its sum.\n\nExample:\nInput: nums = [-2, 1, -3, 4, -1, 2, 1, -5, 4]\nOutput: 6\nExplanation: The subarray [4, -1, 2, 1] has the largest sum 6.',
     sampleInput: 'nums = [-2, 1, -3, 4, -1, 2, 1, -5, 4]',
     sampleOutput: '6',
     explanation: 'The subarray [4, -1, 2, 1] has the largest sum = 6.',
-    starterCodes: {
-      'Python 3': `def maxSubArray(nums):\n    # Kadane's algorithm\n    max_so_far = nums[0]\n    curr_max = nums[0]\n    for x in nums[1:]:\n        curr_max = max(x, curr_max + x)\n        max_so_far = max(max_so_far, curr_max)\n    return max_so_far\n`,
-      'JavaScript': `function maxSubArray(nums) {\n    let maxSoFar = nums[0];\n    let currMax = nums[0];\n    for (let i = 1; i < nums.length; i++) {\n        currMax = Math.max(nums[i], currMax + nums[i]);\n        maxSoFar = Math.max(maxSoFar, currMax);\n    }\n    return maxSoFar;\n}\n`,
-      'C++': `#include <vector>\n#include <algorithm>\n\nint maxSubArray(std::vector<int>& nums) {\n    int maxSoFar = nums[0], currMax = nums[0];\n    for (size_t i = 1; i < nums.size(); i++) {\n        currMax = std::max(nums[i], currMax + nums[i]);\n        maxSoFar = std::max(maxSoFar, currMax);\n    }\n    return maxSoFar;\n}\n`,
-      'Java': `public class Solution {\n    public static int maxSubArray(int[] nums) {\n        int maxSoFar = nums[0], currMax = nums[0];\n        for (int i = 1; i < nums.length; i++) {\n            currMax = Math.max(nums[i], currMax + nums[i]);\n            maxSoFar = Math.max(maxSoFar, currMax);\n        }\n        return maxSoFar;\n    }\n}\n`,
-    },
+    cppSignature: 'int maxSubArray(std::vector<int>& nums)',
     testCases: [
       { input: [[-2, 1, -3, 4, -1, 2, 1, -5, 4]], expected: 6 },
       { input: [[1]], expected: 1 },

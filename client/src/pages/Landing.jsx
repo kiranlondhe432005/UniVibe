@@ -29,7 +29,7 @@ export default function Landing() {
               <div style={{ width:32, height:32, borderRadius:'0.5rem', background:'#EA580C', color:'#fff', display:'flex', alignItems:'center', justifyContent:'center', fontWeight:700, fontSize:'1.125rem' }}>U</div>
               <span style={{ fontSize:'1.25rem', fontWeight:800, color:'#111827', letterSpacing:'-0.02em' }}>UniVibe</span>
             </Link>
-            <nav style={{ display:'flex', gap:'0.25rem' }}>
+            <nav className="uv-landing-nav" style={{ display:'flex', gap:'0.25rem' }}>
               {['Notes','Events','Feed','CodeArena'].map(x => (
                 <Link key={x} to={`/${x.toLowerCase()}`} style={{ padding:'0.375rem 0.875rem', borderRadius:'0.5rem', fontSize:'0.875rem', fontWeight:500, color:'#6B7280', transition:'all 0.15s' }}>{x}</Link>
               ))}
@@ -66,7 +66,7 @@ export default function Landing() {
             </div>
 
             {/* Hero cards */}
-            <div className="anim-fade-in-up delay-4" style={{ width:'100%', maxWidth:960, display:'grid', gridTemplateColumns:'1fr 1fr', gap:'1rem' }}>
+            <div className="uv-grid-2 anim-fade-in-up delay-4" style={{ width:'100%', maxWidth:960 }}>
               <div className="card hover-lift" style={{ padding:'1.5rem', textAlign:'left' }}>
                 <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'0.75rem' }}>
                   <span style={{ fontSize:'0.75rem', fontWeight:700, color:'#111827' }}>Fall 2025 • CS 2810 Curricula</span>
