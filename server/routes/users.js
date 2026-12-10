@@ -340,19 +340,15 @@ router.post('/follow/:id', protect, async (req, res) => {
       return res.status(400).json({ message: 'Invalid user ID.' });
     }
 
-    const [targetUser, currentUser] = await Promise.all([
-      User.findById(targetId),
-      User.findById(currentId),
+    const [targetUser, existingEdge] = await Promise.all([
+      User.findById(targetId).select('name username profilePicture avatar role followerIds'),
+      Follow.exists({ followerId: currentId, followingId: targetId }),
     ]);
 
+    const currentUser = req.user;
     if (!targetUser || !currentUser) {
       return res.status(404).json({ message: 'User not found' });
     }
-
-    const existingEdge = await Follow.findOne({
-      followerId: currentUser._id,
-      followingId: targetUser._id,
-    });
 
     const isLegacyFollowing =
       (targetUser.followerIds || []).some((id) => String(id) === currentId) ||
@@ -360,45 +356,43 @@ router.post('/follow/:id', protect, async (req, res) => {
 
     const alreadyFollowing = Boolean(existingEdge) || isLegacyFollowing;
 
-    let createdNotification = null;
+    let createdNotificationPayload = null;
 
     if (alreadyFollowing) {
-      // Unfollow: remove Follow relationship and update arrays
-      await Follow.deleteOne({
-        followerId: currentUser._id,
-        followingId: targetUser._id,
-      });
       await Promise.all([
+        Follow.deleteOne({ followerId: currentUser._id, followingId: targetUser._id }),
         User.findByIdAndUpdate(targetUser._id, { $pull: { followerIds: currentUser._id } }),
         User.findByIdAndUpdate(currentUser._id, { $pull: { followingIds: targetUser._id } }),
       ]);
     } else {
-      // Follow: create Follow relationship (unique index prevents duplicates)
-      try {
-        await Follow.create({
-          followerId: currentUser._id,
-          followingId: targetUser._id,
-        });
-      } catch (dupErr) {
-        if (dupErr?.code !== 11000) throw dupErr;
-      }
+      const notifId = new mongoose.Types.ObjectId();
+      const senderAvatar = currentUser.profilePicture || currentUser.avatar || '';
+      const senderUsername =
+        currentUser.username || (currentUser.name || 'scholar').toLowerCase().replace(/[^a-z0-9_]/g, '_');
 
-      await Promise.all([
-        User.findByIdAndUpdate(targetUser._id, { $addToSet: { followerIds: currentUser._id } }),
-        User.findByIdAndUpdate(currentUser._id, { $addToSet: { followingIds: targetUser._id } }),
-      ]);
-
-      createdNotification = await Notification.create({
+      createdNotificationPayload = {
+        _id: notifId,
         user: targetUser._id,
         sender: currentUser._id,
         senderName: currentUser.name,
-        senderUsername: currentUser.username || (currentUser.name || 'scholar').toLowerCase().replace(/[^a-z0-9_]/g, '_'),
-        senderAvatar: currentUser.profilePicture || currentUser.avatar || '',
+        senderUsername,
+        senderAvatar,
         title: 'New Follower',
-        message: `${currentUser.name} (@${currentUser.username || 'scholar'}) started following you!`,
+        message: `${currentUser.name} (@${senderUsername}) started following you!`,
         type: 'follow',
+        read: false,
         link: `/profile/${currentUser._id}`,
-      }).catch(() => null);
+        createdAt: new Date(),
+      };
+
+      await Promise.all([
+        Follow.create({ followerId: currentUser._id, followingId: targetUser._id }).catch((dupErr) => {
+          if (dupErr?.code !== 11000) throw dupErr;
+        }),
+        User.findByIdAndUpdate(targetUser._id, { $addToSet: { followerIds: currentUser._id } }),
+        User.findByIdAndUpdate(currentUser._id, { $addToSet: { followingIds: targetUser._id } }),
+        Notification.create(createdNotificationPayload).catch(() => null),
+      ]);
     }
 
     // Recompute exact counts directly from Follow relationships in DB
@@ -408,10 +402,10 @@ router.post('/follow/:id', protect, async (req, res) => {
       currentFollowerCount,
       currentFollowingEdges,
     ] = await Promise.all([
-      Follow.find({ followingId: targetUser._id }).select('followerId'),
+      Follow.find({ followingId: targetUser._id }).select('followerId').lean(),
       Follow.countDocuments({ followerId: targetUser._id }),
       Follow.countDocuments({ followingId: currentUser._id }),
-      Follow.find({ followerId: currentUser._id }).select('followingId'),
+      Follow.find({ followerId: currentUser._id }).select('followingId').lean(),
     ]);
 
     const targetFollowersCount = targetFollowerEdges.length;
@@ -419,32 +413,15 @@ router.post('/follow/:id', protect, async (req, res) => {
     const targetFollowerIds = targetFollowerEdges.map((e) => e.followerId);
     const currentFollowingIds = currentFollowingEdges.map((e) => e.followingId);
 
-    await Promise.all([
-      User.findByIdAndUpdate(targetUser._id, {
-        $set: {
-          followers: targetFollowersCount,
-          following: targetFollowingCount,
-          followerIds: targetFollowerIds,
-        },
-      }),
-      User.findByIdAndUpdate(currentUser._id, {
-        $set: {
-          followers: currentFollowerCount,
-          following: currentFollowingCount,
-          followingIds: currentFollowingIds,
-        },
-      }),
-    ]);
-
-    // Real-time Socket.IO events for live UI & notification updates
+    // Real-time Socket.IO events immediately while User cached counts update in background
     const io = req.app.get('io');
     if (io) {
       const emitUser = typeof io.emitToUser === 'function'
         ? io.emitToUser
         : (uid, ev, data) => io.to(`user:${uid}`).emit(ev, data);
-      if (createdNotification) {
+      if (createdNotificationPayload) {
         emitUser(targetId, 'notification:new', {
-          ...createdNotification.toObject(),
+          ...createdNotificationPayload,
           sender: {
             _id: currentUser._id,
             name: currentUser.name,
@@ -468,6 +445,23 @@ router.post('/follow/:id', protect, async (req, res) => {
         followingIds: currentFollowingIds.map(String),
       });
     }
+
+    Promise.all([
+      User.findByIdAndUpdate(targetUser._id, {
+        $set: {
+          followers: targetFollowersCount,
+          following: targetFollowingCount,
+          followerIds: targetFollowerIds,
+        },
+      }),
+      User.findByIdAndUpdate(currentUser._id, {
+        $set: {
+          followers: currentFollowerCount,
+          following: currentFollowingCount,
+          followingIds: currentFollowingIds,
+        },
+      }),
+    ]).catch(() => {});
 
     res.json({
       success: true,
@@ -553,6 +547,59 @@ router.put('/profile', authentication, async (req, res) => {
   }
 });
 
+// GET registered teachers/professors for Course Professor autocomplete
+router.get('/teachers', protect, async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim().replace(/^@/, '');
+    if (mongoose.connection.readyState !== 1) {
+      const teachers = fallbackUsers
+        .filter((u) => u.role === 'teacher')
+        .filter((u) => {
+          if (!q) return true;
+          const lower = q.toLowerCase();
+          return (
+            (u.name || '').toLowerCase().includes(lower) ||
+            (u.username || '').toLowerCase().includes(lower) ||
+            (u.department || '').toLowerCase().includes(lower) ||
+            (u.university || '').toLowerCase().includes(lower)
+          );
+        })
+        .map(({ password, ...u }) => ({
+          _id: u._id,
+          name: u.name,
+          username: u.username || '',
+          department: u.department || '',
+          designation: u.designation || '',
+          university: u.university || '',
+          profilePicture: u.profilePicture || u.avatar || '',
+          avatar: u.profilePicture || u.avatar || '',
+        }));
+      return res.json(teachers);
+    }
+
+    const filter = { role: 'teacher' };
+    if (q) {
+      const regex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [
+        { name: regex },
+        { username: regex },
+        { department: regex },
+        { university: regex },
+      ];
+    }
+
+    const teachers = await User.find(filter)
+      .select('name username department designation university profilePicture avatar')
+      .sort({ name: 1 })
+      .limit(50)
+      .lean();
+
+    res.json(teachers);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
 // Get user profile by ID (Read-only peer profile view / popup data)
 router.get('/:id', authentication, async (req, res) => {
   try {
@@ -582,16 +629,18 @@ router.get('/:id', authentication, async (req, res) => {
         author: user._id,
         ...(isOwn ? {} : { verified: true }),
       })
+        .select('-annotatedPreview')
         .populate('author', 'name username university role profilePicture avatar')
         .sort({ createdAt: -1 })
-        .limit(20),
-      Follow.find({ followingId: user._id }).select('followerId'),
-      Follow.find({ followerId: user._id }).select('followingId'),
+        .limit(20)
+        .lean(),
+      Follow.find({ followingId: user._id }).select('followerId').lean(),
+      Follow.find({ followerId: user._id }).select('followingId').lean(),
       req.user?._id
-        ? Follow.findOne({ followerId: req.user._id, followingId: user._id }).select('_id')
+        ? Follow.exists({ followerId: req.user._id, followingId: user._id })
         : null,
       req.user?._id
-        ? Follow.findOne({ followerId: user._id, followingId: req.user._id }).select('_id')
+        ? Follow.exists({ followerId: user._id, followingId: req.user._id })
         : null,
     ]);
 

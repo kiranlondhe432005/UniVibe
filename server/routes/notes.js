@@ -109,15 +109,24 @@ router.get('/', authentication, async (req, res) => {
         query.verified = true;
       }
     } else {
-      if (verified === 'true') query.verified = true;
-      if (verified === 'false') query.verified = false;
+      if (verified === 'true') {
+        query.verified = true;
+      } else if (verified === 'false') {
+        query.verified = false;
+        query.assignedTeacher = user._id;
+      } else {
+        query.$or = [{ verified: true }, { author: user._id }, { assignedTeacher: user._id }];
+      }
     }
 
     const notes = await Note.find(query)
+      .select('-annotatedPreview')
       .populate('author', 'name username university role email profilePicture avatar')
+      .populate('assignedTeacher', 'name username department university')
       .sort({ createdAt: -1 })
       .limit(limit * 1)
-      .skip((page - 1) * limit);
+      .skip((page - 1) * limit)
+      .lean();
     const total = await Note.countDocuments(query);
     res.json({ notes, total, pages: Math.ceil(total / limit) });
   } catch (err) {
@@ -125,18 +134,29 @@ router.get('/', authentication, async (req, res) => {
   }
 });
 
-// GET audit queue for teachers (pending/non-verified notes)
+// GET audit queue for the logged-in teacher ONLY (only pending/rejected notes assigned to this teacher)
 router.get('/audit-queue', protect, teacherOnly, async (req, res) => {
   try {
+    const teacherId = String(req.user._id);
     if (!isDbConnected()) {
-      const notes = readFallbackNotes().filter((n) => !n.verified || n.status === 'pending');
-      return res.json(notes);
+      const all = readFallbackNotes();
+      const pendingNotes = all.filter(
+        (n) => !n.verified && String(n.assignedTeacher?._id || n.assignedTeacher || '') === teacherId
+      );
+      const verifiedCount = all.filter((n) => n.verified).length;
+      return res.json({ pendingNotes, verifiedCount });
     }
 
-    const notes = await Note.find({ verified: false })
-      .populate('author', 'name university email')
-      .sort({ createdAt: -1 });
-    res.json(notes);
+    const [pendingNotes, verifiedCount] = await Promise.all([
+      Note.find({ verified: false, assignedTeacher: req.user._id })
+        .select('-annotatedPreview')
+        .populate('author', 'name username university role email profilePicture avatar')
+        .sort({ createdAt: -1 })
+        .lean(),
+      Note.countDocuments({ verified: true }),
+    ]);
+
+    res.json({ pendingNotes, verifiedCount });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -152,6 +172,7 @@ router.post('/', protect, upload.single('file'), async (req, res) => {
       subject,
       university,
       professor,
+      assignedTeacher,
       tags,
       pages,
       fileUrl: customUrl,
@@ -192,6 +213,7 @@ router.post('/', protect, upload.single('file'), async (req, res) => {
         subject: subject || '',
         university: university || req.user.university || 'University',
         professor: professor || '',
+        assignedTeacher: !isTeacher && assignedTeacher ? String(assignedTeacher) : null,
         author: {
           _id: req.user._id,
           name: req.user.name,
@@ -224,13 +246,37 @@ router.post('/', protect, upload.single('file'), async (req, res) => {
       return res.status(201).json(newNote);
     }
 
+    let targetTeacher = null;
+    if (!isTeacher) {
+      if (assignedTeacher && mongoose.Types.ObjectId.isValid(assignedTeacher)) {
+        targetTeacher = await User.findOne({ _id: assignedTeacher, role: 'teacher' })
+          .select('_id name username')
+          .lean();
+      } else if (professor && String(professor).trim()) {
+        const escaped = String(professor).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        targetTeacher = await User.findOne({
+          role: 'teacher',
+          $or: [{ name: new RegExp(`^${escaped}$`, 'i') }, { username: new RegExp(`^${escaped}$`, 'i') }],
+        })
+          .select('_id name username')
+          .lean();
+      }
+
+      if (!targetTeacher) {
+        return res.status(400).json({
+          message: 'Please select a registered Course Professor from the list so your note reaches that teacher.',
+        });
+      }
+    }
+
     const note = await Note.create({
       title: title || 'Untitled Study Guide',
       description: description || '',
       course: course || 'General',
       subject: subject || '',
       university: university || req.user.university || 'University',
-      professor: professor || '',
+      professor: targetTeacher ? targetTeacher.name : (professor || req.user.name || ''),
+      assignedTeacher: targetTeacher ? targetTeacher._id : null,
       author: req.user._id,
       fileUrl,
       fileName,
@@ -242,33 +288,62 @@ router.post('/', protect, upload.single('file'), async (req, res) => {
       status: isTeacher ? 'approved' : 'pending',
     });
 
-    await User.findByIdAndUpdate(req.user._id, {
-      $inc: { notesUploaded: 1, vaultCount: 1 },
-    });
+    await Promise.all([
+      User.findByIdAndUpdate(req.user._id, {
+        $inc: { notesUploaded: 1, vaultCount: 1 },
+      }),
+      note.populate('author', 'name username university role email profilePicture avatar'),
+    ]);
 
-    // Notify teachers when a student submits notes for verification
-    if (!isTeacher) {
-      const teachers = await User.find({ role: 'teacher' }).select('_id').limit(20);
-      const io = req.app.get('io');
-      const emitUser = io && (typeof io.emitToUser === 'function' ? io.emitToUser : (uid, ev, d) => io.to(`user:${uid}`).emit(ev, d));
-      await Promise.all(
-        teachers.map(async (t) => {
-          const notifDoc = await Notification.create({
-            user: t._id,
-            title: 'New Student Note Awaiting Audit 📄',
-            message: `${req.user.name} submitted "${note.title}" (${note.course}) for verification.`,
-            type: 'note',
-            link: '/notes-verification',
-          }).catch(() => null);
-          if (notifDoc && emitUser) {
-            emitUser(String(t._id), 'notification:new', notifDoc.toObject());
-          }
-        })
-      );
+    const noteObj = note.toObject();
+    const io = req.app.get('io');
+    const emitUser =
+      io &&
+      (typeof io.emitToUser === 'function' ? io.emitToUser : (uid, ev, d) => io.to(`user:${uid}`).emit(ev, d));
+    const emitAll =
+      io &&
+      (typeof io.emitBroadcast === 'function' ? io.emitBroadcast : (ev, d) => io.emit(ev, d));
+
+    // Notify ONLY the selected teacher when a student submits notes for verification
+    if (!isTeacher && targetTeacher) {
+      const targetTeacherId = String(targetTeacher._id);
+      const notifId = new mongoose.Types.ObjectId();
+      const notifData = {
+        _id: notifId,
+        user: targetTeacher._id,
+        sender: req.user._id,
+        senderName: req.user.name,
+        senderUsername: req.user.username || '',
+        senderAvatar: req.user.profilePicture || req.user.avatar || '',
+        title: 'New Student Note Awaiting Audit 📄',
+        message: `${req.user.name} submitted "${note.title}" (${note.course}) to you for verification.`,
+        type: 'note',
+        read: false,
+        link: '/notes-verification',
+        createdAt: new Date(),
+      };
+
+      if (emitUser) {
+        emitUser(targetTeacherId, 'notification:new', {
+          ...notifData,
+          sender: {
+            _id: req.user._id,
+            name: req.user.name,
+            username: req.user.username,
+            profilePicture: req.user.profilePicture || req.user.avatar || '',
+            avatar: req.user.profilePicture || req.user.avatar || '',
+            role: req.user.role,
+          },
+        });
+        emitUser(targetTeacherId, 'note:audit_updated', { action: 'created', note: noteObj });
+      }
+
+      Notification.create(notifData).catch(() => {});
+    } else if (isTeacher && emitAll) {
+      emitAll('note:published', { action: 'created', note: noteObj });
     }
 
-    await note.populate('author', 'name username university role email profilePicture avatar');
-    res.status(201).json(note);
+    res.status(201).json(noteObj);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -277,7 +352,7 @@ router.post('/', protect, upload.single('file'), async (req, res) => {
 // PUT update note (teacher editing or student resubmitting with optional new PDF)
 router.put('/:id', protect, upload.single('file'), async (req, res) => {
   try {
-    const { title, description, course, subject, professor, pages, tags, resubmit } = req.body;
+    const { title, description, course, subject, professor, assignedTeacher, pages, tags, resubmit } = req.body;
     const isTeacher = req.user.role === 'teacher';
 
     if (!isDbConnected()) {
@@ -327,7 +402,15 @@ router.put('/:id', protect, upload.single('file'), async (req, res) => {
     if (description !== undefined) note.description = description;
     if (course) note.course = course;
     if (subject !== undefined) note.subject = subject;
-    if (professor !== undefined) note.professor = professor;
+    if (assignedTeacher && mongoose.Types.ObjectId.isValid(assignedTeacher)) {
+      const teacherDoc = await User.findOne({ _id: assignedTeacher, role: 'teacher' }).select('_id name').lean();
+      if (teacherDoc) {
+        note.assignedTeacher = teacherDoc._id;
+        note.professor = teacherDoc.name;
+      }
+    } else if (professor !== undefined) {
+      note.professor = professor;
+    }
     if (pages) note.pages = Number(pages);
     if (tags !== undefined) {
       note.tags = Array.isArray(tags)
@@ -341,7 +424,9 @@ router.put('/:id', protect, upload.single('file'), async (req, res) => {
       note.fileSize = `${(req.file.size / (1024 * 1024)).toFixed(2)} MB`;
     }
 
-    if (resubmit === 'true' || resubmit === true || (!isTeacher && note.status === 'rejected')) {
+    const isResubmitting =
+      resubmit === 'true' || resubmit === true || (!isTeacher && note.status === 'rejected');
+    if (isResubmitting) {
       note.status = 'pending';
       note.verified = false;
       note.reviewFeedback = '';
@@ -349,7 +434,48 @@ router.put('/:id', protect, upload.single('file'), async (req, res) => {
 
     await note.save();
     await note.populate('author', 'name username university role email profilePicture avatar');
-    res.json(note);
+    const noteObj = note.toObject();
+
+    const io = req.app.get('io');
+    const emitUser =
+      io &&
+      (typeof io.emitToUser === 'function' ? io.emitToUser : (uid, ev, d) => io.to(`user:${uid}`).emit(ev, d));
+
+    if (!isTeacher && note.assignedTeacher && emitUser) {
+      const teacherIdStr = String(note.assignedTeacher);
+      emitUser(teacherIdStr, 'note:audit_updated', { action: 'updated', note: noteObj });
+      if (isResubmitting) {
+        const notifId = new mongoose.Types.ObjectId();
+        const notifData = {
+          _id: notifId,
+          user: note.assignedTeacher,
+          sender: req.user._id,
+          senderName: req.user.name,
+          senderUsername: req.user.username || '',
+          senderAvatar: req.user.profilePicture || req.user.avatar || '',
+          title: 'Revised Student Note Resubmitted 📄',
+          message: `${req.user.name} resubmitted "${note.title}" (${note.course}) for your verification.`,
+          type: 'note',
+          read: false,
+          link: '/notes-verification',
+          createdAt: new Date(),
+        };
+        emitUser(teacherIdStr, 'notification:new', {
+          ...notifData,
+          sender: {
+            _id: req.user._id,
+            name: req.user.name,
+            username: req.user.username,
+            profilePicture: req.user.profilePicture || req.user.avatar || '',
+            avatar: req.user.profilePicture || req.user.avatar || '',
+            role: req.user.role,
+          },
+        });
+        Notification.create(notifData).catch(() => {});
+      }
+    }
+
+    res.json(noteObj);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -390,6 +516,9 @@ router.post('/:id/verify', protect, teacherOnly, async (req, res) => {
 
     const existingNote = await Note.findById(req.params.id);
     if (!existingNote) return res.status(404).json({ message: 'Note not found' });
+    if (existingNote.assignedTeacher && String(existingNote.assignedTeacher) !== String(req.user._id)) {
+      return res.status(403).json({ message: 'Only the assigned professor can verify this note.' });
+    }
 
     const shouldAwardXp = !existingNote.verified && !existingNote.xpAwarded && Boolean(existingNote.author);
 
@@ -403,31 +532,55 @@ router.post('/:id/verify', protect, teacherOnly, async (req, res) => {
         xpAwarded: Boolean(existingNote.xpAwarded || shouldAwardXp),
       },
       { new: true }
-    ).populate('author', 'name email university role');
+    )
+      .select('-annotatedPreview')
+      .populate('author', 'name email university role');
 
     if (shouldAwardXp) {
-      await User.findByIdAndUpdate(existingNote.author, {
-        $inc: { xp: 10 },
-      });
+      User.findByIdAndUpdate(existingNote.author, { $inc: { xp: 10 } }).catch(() => {});
     }
 
+    const noteObj = note.toObject();
+    const io = req.app.get('io');
+    const emitUser =
+      io &&
+      (typeof io.emitToUser === 'function' ? io.emitToUser : (uid, ev, d) => io.to(`user:${uid}`).emit(ev, d));
+    const emitAll =
+      io &&
+      (typeof io.emitBroadcast === 'function' ? io.emitBroadcast : (ev, d) => io.emit(ev, d));
+
     if (note.author) {
-      const notifDoc = await Notification.create({
+      const notifId = new mongoose.Types.ObjectId();
+      const notifData = {
+        _id: notifId,
         user: note.author._id,
+        sender: req.user._id,
+        senderName: req.user.name,
+        senderUsername: req.user.username || '',
+        senderAvatar: req.user.profilePicture || req.user.avatar || '',
         title: 'Note Verified by Faculty! 🎓',
         message: `Your study guide "${note.title}" has been verified by ${req.user.name} and published to the campus vault${shouldAwardXp ? ' (+10 XP awarded!)' : ''}.`,
         type: 'note',
+        read: false,
         link: '/notes',
-      }).catch(() => null);
-      const io = req.app.get('io');
-      if (notifDoc && io) {
-        const emitUser = typeof io.emitToUser === 'function' ? io.emitToUser : (uid, ev, d) => io.to(`user:${uid}`).emit(ev, d);
-        emitUser(String(note.author._id), 'notification:new', notifDoc.toObject());
+        createdAt: new Date(),
+      };
+      if (emitUser) {
+        emitUser(String(note.author._id), 'notification:new', notifData);
+        emitUser(String(note.author._id), 'note:audit_updated', { action: 'verified', note: noteObj });
       }
+      Notification.create(notifData).catch(() => {});
+    }
+
+    if (emitUser && existingNote.assignedTeacher) {
+      emitUser(String(existingNote.assignedTeacher), 'note:audit_updated', { action: 'verified', note: noteObj });
+    }
+    if (emitAll) {
+      emitAll('note:published', { action: 'verified', note: noteObj });
     }
 
     res.json({
-      ...note.toObject(),
+      ...noteObj,
       xpRewarded: shouldAwardXp ? 10 : 0,
     });
   } catch (err) {
@@ -460,6 +613,12 @@ router.post('/:id/reject', protect, teacherOnly, async (req, res) => {
       return res.json(notes[idx]);
     }
 
+    const existing = await Note.findById(req.params.id).select('assignedTeacher');
+    if (!existing) return res.status(404).json({ message: 'Note not found' });
+    if (existing.assignedTeacher && String(existing.assignedTeacher) !== String(req.user._id)) {
+      return res.status(403).json({ message: 'Only the assigned professor can review this note.' });
+    }
+
     const note = await Note.findByIdAndUpdate(
       req.params.id,
       {
@@ -470,26 +629,46 @@ router.post('/:id/reject', protect, teacherOnly, async (req, res) => {
         annotatedPreview: annotatedPreview || '',
       },
       { new: true }
-    ).populate('author', 'name email university role');
+    )
+      .select('-annotatedPreview')
+      .populate('author', 'name email university role');
 
     if (!note) return res.status(404).json({ message: 'Note not found' });
+    const noteObj = note.toObject();
+
+    const io = req.app.get('io');
+    const emitUser =
+      io &&
+      (typeof io.emitToUser === 'function' ? io.emitToUser : (uid, ev, d) => io.to(`user:${uid}`).emit(ev, d));
 
     if (note.author) {
-      const notifDoc = await Notification.create({
+      const notifId = new mongoose.Types.ObjectId();
+      const notifData = {
+        _id: notifId,
         user: note.author._id,
+        sender: req.user._id,
+        senderName: req.user.name,
+        senderUsername: req.user.username || '',
+        senderAvatar: req.user.profilePicture || req.user.avatar || '',
         title: 'Faculty PDF Markup & Revision Requested ✏️',
         message: `Faculty feedback on "${note.title}": "${reason}". Direct PDF annotations with circles & notes have been attached. Please review and resubmit.`,
         type: 'note',
+        read: false,
         link: '/notes',
-      }).catch(() => null);
-      const io = req.app.get('io');
-      if (notifDoc && io) {
-        const emitUser = typeof io.emitToUser === 'function' ? io.emitToUser : (uid, ev, d) => io.to(`user:${uid}`).emit(ev, d);
-        emitUser(String(note.author._id), 'notification:new', notifDoc.toObject());
+        createdAt: new Date(),
+      };
+      if (emitUser) {
+        emitUser(String(note.author._id), 'notification:new', notifData);
+        emitUser(String(note.author._id), 'note:audit_updated', { action: 'rejected', note: noteObj });
       }
+      Notification.create(notifData).catch(() => {});
     }
 
-    res.json(note);
+    if (emitUser && existing.assignedTeacher) {
+      emitUser(String(existing.assignedTeacher), 'note:audit_updated', { action: 'rejected', note: noteObj });
+    }
+
+    res.json(noteObj);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

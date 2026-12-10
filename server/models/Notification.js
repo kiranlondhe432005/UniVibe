@@ -24,5 +24,6 @@ const notificationSchema = new mongoose.Schema(
 
 // Auto-delete read notifications 1 hour (3600s) after readAt is set
 notificationSchema.index({ readAt: 1 }, { expireAfterSeconds: 3600 });
+notificationSchema.index({ user: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Notification', notificationSchema);

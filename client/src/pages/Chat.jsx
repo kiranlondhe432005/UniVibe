@@ -80,6 +80,11 @@ export default function Chat() {
   const typingTimeoutRef = useRef(null);
   const activeConvIdRef = useRef(null);
   const activePeerRef = useRef(null);
+  const contactsRef = useRef([]);
+
+  useEffect(() => {
+    contactsRef.current = contacts;
+  }, [contacts]);
 
   useEffect(() => {
     activeConvIdRef.current = activeConvId;
@@ -271,10 +276,25 @@ export default function Chat() {
       const msgConvId = String(msg.conversationId);
       const isActive = activeConvIdRef.current && String(activeConvIdRef.current) === msgConvId;
       const isFromOther = String(msg.senderId) !== String(user._id);
+      const peerId = isFromOther ? String(msg.senderId) : String(msg.receiverId);
+      const preview =
+        msg.messageType === 'shared_post'
+          ? `Shared ${msg.sharedPost?.postType === 'note' ? 'Note' : 'Post'}`
+          : msg.content || '';
 
       if (isActive) {
         setMessages((prev) => {
           if (prev.some((m) => String(m._id) === String(msg._id))) return prev;
+          if (!isFromOther) {
+            const tempIdx = prev.findIndex(
+              (m) => String(m._id).startsWith('temp-') && m.content === msg.content
+            );
+            if (tempIdx !== -1) {
+              const next = [...prev];
+              next[tempIdx] = msg;
+              return next;
+            }
+          }
           return [...prev, msg];
         });
         setPeerTyping(false);
@@ -289,7 +309,29 @@ export default function Chat() {
         }
       }
 
-      loadSidebar();
+      const knownPeer = contactsRef.current.some((c) => String(c.user?._id) === peerId);
+      if (knownPeer) {
+        if (isActive || !isFromOther) {
+          promoteContactToTop(peerId, msgConvId, preview, msg.createdAt);
+        } else {
+          // Update preview & increment unread in memory without slow HTTP reload
+          setCurrentlyChatting((prev) => {
+            const existing = prev.find((c) => String(c.user._id) === peerId);
+            if (!existing) return prev;
+            const updated = {
+              ...existing,
+              conversationId: msgConvId,
+              lastMessageText: preview,
+              lastMessageAt: msg.createdAt,
+              hasConversation: true,
+              unreadCount: (existing.unreadCount || 0) + 1,
+            };
+            return [updated, ...prev.filter((c) => String(c.user._id) !== peerId)];
+          });
+        }
+      } else {
+        loadSidebar();
+      }
     };
 
     const handleTyping = ({ conversationId, userId: typistId, isTyping } = {}) => {
@@ -354,7 +396,7 @@ export default function Chat() {
       socket.off('chat:message_edited', handleMessageEdited);
       socket.off('chat:message_deleted', handleMessageDeleted);
     };
-  }, [socket, user?._id, loadSidebar, refreshUnreadChatCount, scrollToBottom]);
+  }, [socket, user?._id, loadSidebar, promoteContactToTop, refreshUnreadChatCount, scrollToBottom]);
 
   const handleInputChange = (val) => {
     setInputMsg(val);
@@ -379,41 +421,60 @@ export default function Chat() {
   const handleSendMessage = async (e) => {
     e.preventDefault();
     const text = inputMsg.trim();
-    if (!text || !activePeer?._id || sending) return;
+    if (!text || !activePeer?._id) return;
 
-    setSending(true);
     setChatError('');
+    const targetPeerId = String(activePeer._id);
+    const targetConvId = activeConvId;
+    const nowIso = new Date().toISOString();
 
     if (socket && connected) {
+      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const optimisticMsg = {
+        _id: tempId,
+        conversationId: targetConvId,
+        senderId: user._id,
+        receiverId: targetPeerId,
+        messageType: 'text',
+        content: text,
+        readStatus: 'sent',
+        createdAt: nowIso,
+      };
+
+      setInputMsg('');
+      setMessages((prev) => [...prev, optimisticMsg]);
+      promoteContactToTop(targetPeerId, targetConvId, text, nowIso);
+      setTimeout(scrollToBottom, 20);
+
       socket.emit('chat:typing', {
-        conversationId: activeConvId,
-        receiverId: String(activePeer._id),
+        conversationId: targetConvId,
+        receiverId: targetPeerId,
         isTyping: false,
       });
 
       socket.emit(
         'chat:send',
         {
-          conversationId: activeConvId,
-          receiverId: String(activePeer._id),
+          conversationId: targetConvId,
+          receiverId: targetPeerId,
           messageType: 'text',
           content: text,
         },
         (ack) => {
-          setSending(false);
           if (ack?.ok && ack.message) {
-            setInputMsg('');
-            if (!activeConvId && ack.conversationId) {
+            if (!targetConvId && ack.conversationId) {
               setActiveConvId(ack.conversationId);
             }
             setMessages((prev) => {
-              if (prev.some((m) => String(m._id) === String(ack.message._id))) return prev;
-              return [...prev, ack.message];
+              const hasReal = prev.some((m) => String(m._id) === String(ack.message._id));
+              if (hasReal) {
+                return prev.filter((m) => String(m._id) !== tempId);
+              }
+              return prev.map((m) => (String(m._id) === tempId ? ack.message : m));
             });
-            promoteContactToTop(activePeer._id, ack.conversationId || activeConvId, text, ack.message.createdAt);
-            loadSidebar();
-            setTimeout(scrollToBottom, 40);
+            promoteContactToTop(targetPeerId, ack.conversationId || targetConvId, text, ack.message.createdAt);
           } else {
+            setMessages((prev) => prev.filter((m) => String(m._id) !== tempId));
             setChatError(ack?.error || 'Failed to send message.');
           }
         }
@@ -422,16 +483,18 @@ export default function Chat() {
     }
 
     // REST fallback if socket is reconnecting
+    if (sending) return;
+    setSending(true);
     try {
       const { data } = await axios.post(`${API}/chat/messages`, {
-        conversationId: activeConvId,
-        receiverId: String(activePeer._id),
+        conversationId: targetConvId,
+        receiverId: targetPeerId,
         messageType: 'text',
         content: text,
       });
       setInputMsg('');
-      const resolvedConvId = activeConvId || (data?.conversation?._id ? String(data.conversation._id) : null);
-      if (!activeConvId && resolvedConvId) {
+      const resolvedConvId = targetConvId || (data?.conversation?._id ? String(data.conversation._id) : null);
+      if (!targetConvId && resolvedConvId) {
         setActiveConvId(resolvedConvId);
       }
       if (data?.message) {
@@ -439,9 +502,8 @@ export default function Chat() {
           if (prev.some((m) => String(m._id) === String(data.message._id))) return prev;
           return [...prev, data.message];
         });
-        promoteContactToTop(activePeer._id, resolvedConvId, text, data.message.createdAt);
+        promoteContactToTop(targetPeerId, resolvedConvId, text, data.message.createdAt);
       }
-      loadSidebar();
       setTimeout(scrollToBottom, 40);
     } catch (err) {
       setChatError(err?.response?.data?.message || 'Failed to send message.');

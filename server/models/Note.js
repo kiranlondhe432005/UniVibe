@@ -7,6 +7,7 @@ const noteSchema = new mongoose.Schema({
   subject: { type: String, default: '' },
   university: { type: String, default: '' },
   professor: { type: String, default: '' },
+  assignedTeacher: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
   author: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   fileUrl: { type: String, default: '' },
   fileName: { type: String, default: '' },
@@ -25,5 +26,8 @@ const noteSchema = new mongoose.Schema({
   pages: { type: Number, default: 1 },
   createdAt: { type: Date, default: Date.now },
 }, { timestamps: true });
+
+noteSchema.index({ assignedTeacher: 1, verified: 1, createdAt: -1 });
+noteSchema.index({ verified: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Note', noteSchema);
