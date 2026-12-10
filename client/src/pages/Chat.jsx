@@ -5,6 +5,7 @@ import Sidebar from '../components/Sidebar';
 import Topbar from '../components/Topbar';
 import { useAuth, API } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
+import { resolveBackendUrl } from '../config/api';
 
 function formatMessageTime(iso) {
   if (!iso) return '';
@@ -46,6 +47,7 @@ export default function Chat() {
     connected,
     isUserOnline,
     refreshUnreadChatCount,
+    setActiveChatPeerId,
     openProfileModal,
     startCall,
   } = useSocket();
@@ -85,7 +87,14 @@ export default function Chat() {
 
   useEffect(() => {
     activePeerRef.current = activePeer;
-  }, [activePeer]);
+    setActiveChatPeerId?.(activePeer?._id ? String(activePeer._id) : null);
+  }, [activePeer, setActiveChatPeerId]);
+
+  useEffect(() => {
+    return () => {
+      setActiveChatPeerId?.(null);
+    };
+  }, [setActiveChatPeerId]);
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -554,14 +563,14 @@ export default function Chat() {
     : [];
 
   const peerOnline = activePeer?._id
-    ? Boolean(isUserOnline(activePeer._id) || activePeer.online)
+    ? (connected ? isUserOnline(activePeer._id) : Boolean(activePeer.online))
     : false;
 
   const renderContactRow = (item) => {
     const peer = item.user;
     const pid = String(peer._id);
     const isActive = activePeer && String(activePeer._id) === pid;
-    const online = Boolean(isUserOnline(pid) || peer.online);
+    const online = connected ? isUserOnline(pid) : Boolean(peer.online);
     const avatar = peer.profilePicture || peer.avatar;
 
     return (
@@ -746,7 +755,7 @@ export default function Chat() {
                         </div>
                         {extraUsernameUsers.map((peer) => {
                           const pid = String(peer._id);
-                          const online = Boolean(isUserOnline(pid) || peer.online);
+                          const online = connected ? isUserOnline(pid) : Boolean(peer.online);
                           const avatar = peer.profilePicture || peer.avatar;
                           return (
                             <div
@@ -1090,11 +1099,7 @@ export default function Chat() {
 
                                 {sp.imageUrl && (
                                   <img
-                                    src={
-                                      sp.imageUrl.startsWith('/uploads')
-                                        ? `http://localhost:5000${sp.imageUrl}`
-                                        : sp.imageUrl
-                                    }
+                                    src={resolveBackendUrl(sp.imageUrl)}
                                     alt="Shared attachment"
                                     style={{ width: '100%', maxHeight: 160, objectFit: 'cover', display: 'block' }}
                                   />

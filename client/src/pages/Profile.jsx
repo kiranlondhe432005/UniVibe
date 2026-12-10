@@ -2083,7 +2083,7 @@ export default function Profile() {
                     boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
                       <span className="material-symbols-outlined" style={{ fontSize: 20, color: '#111827' }}>leaderboard</span>
                       <h2 style={{ fontSize: '0.75rem', fontWeight: 800, color: '#111827', letterSpacing: '0.05em', margin: 0, textTransform: 'uppercase' }}>
@@ -2091,7 +2091,7 @@ export default function Profile() {
                       </h2>
                     </div>
 
-                    <div style={{ display: 'flex', backgroundColor: '#F3F4F6', borderRadius: '6px', padding: '2px' }}>
+                    <div style={{ display: 'flex', backgroundColor: '#F3F4F6', borderRadius: '6px', padding: '2px', flexShrink: 0 }}>
                       <button
                         type="button"
                         onClick={() => setArenaDivision('division')}
@@ -2140,40 +2140,44 @@ export default function Profile() {
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
+                      gap: '0.75rem',
                     }}
                     className="hover-lift"
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0, flex: 1 }}>
                       <div
                         style={{
-                          width: 32,
-                          height: 32,
+                          width: 40,
+                          height: 40,
+                          flexShrink: 0,
                           borderRadius: '50%',
                           backgroundColor: '#B45309',
                           color: '#FFFFFF',
-                          fontSize: '0.75rem',
+                          fontSize: userRank.length > 3 ? '0.6875rem' : '0.75rem',
                           fontWeight: 800,
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
+                          whiteSpace: 'nowrap',
+                          lineHeight: 1,
                         }}
                       >
                         {userRank}
                       </div>
-                      <div>
-                        <div style={{ fontSize: '0.8125rem', fontWeight: 800, color: '#111827' }}>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontSize: '0.8125rem', fontWeight: 800, color: '#111827', lineHeight: 1.3 }}>
                           {activeProfile?.university || 'Savitribai Phule Pune University (SPPU), Pune'}
                         </div>
-                        <div style={{ fontSize: '0.6875rem', color: '#B45309' }}>
+                        <div style={{ fontSize: '0.6875rem', color: '#B45309', marginTop: 2 }}>
                           {xp === 0 ? 'Solve 1 CodeArena problem to rank' : 'Top 0.8% in NorCal Region'}
                         </div>
                       </div>
                     </div>
-                    <div style={{ textAlign: 'right' }}>
+                    <div style={{ textAlign: 'right', flexShrink: 0, whiteSpace: 'nowrap' }}>
                       <div style={{ fontSize: '0.875rem', fontWeight: 800, color: '#B45309', fontFamily: 'monospace' }}>
                         {xp.toLocaleString()}
                       </div>
-                      <div style={{ fontSize: '0.625rem', color: '#6B7280' }}>Total XP</div>
+                      <div style={{ fontSize: '0.625rem', color: '#6B7280', fontWeight: 600 }}>Total XP</div>
                     </div>
                   </div>
 

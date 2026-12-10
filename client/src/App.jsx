@@ -18,6 +18,7 @@ import Profile from './pages/Profile';
 import RequireAuth from './components/RequireAuth';
 import UserProfileModal from './components/UserProfileModal';
 import CallOverlay from './components/CallOverlay';
+import LiveNotificationToast from './components/LiveNotificationToast';
 import { AuthProvider } from './context/AuthContext';
 import { SocketProvider } from './context/SocketContext';
 import './index.css';
@@ -53,6 +54,7 @@ export default function App() {
       </Routes>
         <UserProfileModal />
         <CallOverlay />
+        <LiveNotificationToast />
       </SocketProvider>
     </AuthProvider>
   );

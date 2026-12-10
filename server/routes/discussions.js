@@ -41,7 +41,8 @@ router.post('/', protect, async (req, res) => {
     await discussion.populate('author', 'name username university role verified profilePicture avatar');
     const io = req.app.get('io');
     if (io) {
-      io.emit('discussion:created', discussion);
+      const broadcast = typeof io.emitBroadcast === 'function' ? io.emitBroadcast : (e, d) => io.emit(e, d);
+      broadcast('discussion:created', discussion);
     }
     res.status(201).json(discussion);
   } catch (err) {
@@ -62,7 +63,8 @@ router.post('/:id/upvote', protect, async (req, res) => {
     await disc.save();
     const io = req.app.get('io');
     if (io) {
-      io.emit('discussion:upvoted', {
+      const broadcast = typeof io.emitBroadcast === 'function' ? io.emitBroadcast : (e, d) => io.emit(e, d);
+      broadcast('discussion:upvoted', {
         discussionId: String(disc._id),
         upvotes: disc.upvotes.map((u) => String(u)),
       });
@@ -88,7 +90,8 @@ router.post('/:id/reply', protect, async (req, res) => {
     const savedReply = disc.replies[disc.replies.length - 1];
     const io = req.app.get('io');
     if (io) {
-      io.emit('discussion:reply', {
+      const broadcast = typeof io.emitBroadcast === 'function' ? io.emitBroadcast : (e, d) => io.emit(e, d);
+      broadcast('discussion:reply', {
         discussionId: String(disc._id),
         reply: savedReply,
       });

@@ -2,9 +2,10 @@ import { createContext, useContext, useState, useEffect, useCallback } from 'rea
 import axios from 'axios';
 import { DEFAULT_UNIVERSITY } from '../data/universities';
 import { getLocalDateStr, getEffectiveStreak, computeNextStreak } from '../utils/streak';
+import { API_URL } from '../config/api';
 
 const AuthContext = createContext();
-const API = 'http://localhost:5000/api';
+const API = API_URL;
 const THIRTY_DAYS_SEC = 30 * 24 * 60 * 60; // 1 month in seconds
 
 const compactMediaField = (val) => {
@@ -406,6 +407,12 @@ export function AuthProvider({ children }) {
   });
 
   useEffect(() => {
+    const unread = notificationsList.filter((n) => !n.read).length;
+    setUnreadNotifications(unread);
+    safeSetStorage('uvUnreadCount', String(unread));
+  }, [notificationsList]);
+
+  useEffect(() => {
     const prune = () => {
       setNotificationsList((prev) => {
         const next = filterExpiredNotifications(prev);
@@ -473,13 +480,6 @@ export function AuthProvider({ children }) {
       safeSetStorage('uvNotifications', JSON.stringify(updated));
       return updated;
     });
-    if (!item.read) {
-      setUnreadNotifications((prev) => {
-        const next = prev + 1;
-        safeSetStorage('uvUnreadCount', String(next));
-        return next;
-      });
-    }
   }, [normalizeNotif]);
 
   const syncNotificationsFromServer = useCallback(async () => {

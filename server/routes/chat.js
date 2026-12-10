@@ -227,7 +227,10 @@ router.get('/conversations/:conversationId/messages', protect, async (req, res) 
       const io = req.app.get('io');
       const otherId = conv.participants.find((p) => String(p) !== currentIdStr);
       if (io && otherId) {
-        io.to(`user:${String(otherId)}`).emit('chat:status_update', {
+        const emitUser = typeof io.emitToUser === 'function'
+          ? io.emitToUser
+          : (uid, ev, data) => io.to(`user:${uid}`).emit(ev, data);
+        emitUser(String(otherId), 'chat:status_update', {
           conversationId: String(conversationId),
           readBy: currentIdStr,
           readStatus: 'read',
@@ -314,7 +317,10 @@ router.put('/conversations/:conversationId/read', protect, async (req, res) => {
     const io = req.app.get('io');
     const otherId = conv.participants.find((p) => String(p) !== String(req.user._id));
     if (io && otherId) {
-      io.to(`user:${String(otherId)}`).emit('chat:status_update', {
+      const emitUser = typeof io.emitToUser === 'function'
+        ? io.emitToUser
+        : (uid, ev, data) => io.to(`user:${uid}`).emit(ev, data);
+      emitUser(String(otherId), 'chat:status_update', {
         conversationId: String(conversationId),
         readBy: String(req.user._id),
         readStatus: 'read',

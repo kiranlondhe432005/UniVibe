@@ -5,6 +5,7 @@ import Topbar from '../components/Topbar';
 import SharePostModal from '../components/SharePostModal';
 import { useAuth, API } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
+import { resolveBackendUrl } from '../config/api';
 import axios from 'axios';
 
 const defaultFeedPosts = [
@@ -57,10 +58,7 @@ const defaultFeedPosts = [
 function normalizeServerPost(p, currentUserId) {
   const likesArr = Array.isArray(p.likes) ? p.likes : [];
   const commentsArr = Array.isArray(p.comments) ? p.comments : [];
-  const imageUrl =
-    p.imageUrl && p.imageUrl.startsWith('/uploads')
-      ? `http://localhost:5000${p.imageUrl}`
-      : p.imageUrl || '';
+  const imageUrl = p.imageUrl ? resolveBackendUrl(p.imageUrl) : '';
 
   return {
     _id: p._id,

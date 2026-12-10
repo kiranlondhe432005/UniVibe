@@ -249,16 +249,21 @@ router.post('/', protect, upload.single('file'), async (req, res) => {
     // Notify teachers when a student submits notes for verification
     if (!isTeacher) {
       const teachers = await User.find({ role: 'teacher' }).select('_id').limit(20);
+      const io = req.app.get('io');
+      const emitUser = io && (typeof io.emitToUser === 'function' ? io.emitToUser : (uid, ev, d) => io.to(`user:${uid}`).emit(ev, d));
       await Promise.all(
-        teachers.map((t) =>
-          Notification.create({
+        teachers.map(async (t) => {
+          const notifDoc = await Notification.create({
             user: t._id,
             title: 'New Student Note Awaiting Audit 📄',
             message: `${req.user.name} submitted "${note.title}" (${note.course}) for verification.`,
             type: 'note',
             link: '/notes-verification',
-          }).catch(() => {})
-        )
+          }).catch(() => null);
+          if (notifDoc && emitUser) {
+            emitUser(String(t._id), 'notification:new', notifDoc.toObject());
+          }
+        })
       );
     }
 
@@ -407,13 +412,18 @@ router.post('/:id/verify', protect, teacherOnly, async (req, res) => {
     }
 
     if (note.author) {
-      await Notification.create({
+      const notifDoc = await Notification.create({
         user: note.author._id,
         title: 'Note Verified by Faculty! 🎓',
         message: `Your study guide "${note.title}" has been verified by ${req.user.name} and published to the campus vault${shouldAwardXp ? ' (+10 XP awarded!)' : ''}.`,
         type: 'note',
         link: '/notes',
-      }).catch(() => {});
+      }).catch(() => null);
+      const io = req.app.get('io');
+      if (notifDoc && io) {
+        const emitUser = typeof io.emitToUser === 'function' ? io.emitToUser : (uid, ev, d) => io.to(`user:${uid}`).emit(ev, d);
+        emitUser(String(note.author._id), 'notification:new', notifDoc.toObject());
+      }
     }
 
     res.json({
@@ -465,13 +475,18 @@ router.post('/:id/reject', protect, teacherOnly, async (req, res) => {
     if (!note) return res.status(404).json({ message: 'Note not found' });
 
     if (note.author) {
-      await Notification.create({
+      const notifDoc = await Notification.create({
         user: note.author._id,
         title: 'Faculty PDF Markup & Revision Requested ✏️',
         message: `Faculty feedback on "${note.title}": "${reason}". Direct PDF annotations with circles & notes have been attached. Please review and resubmit.`,
         type: 'note',
         link: '/notes',
-      }).catch(() => {});
+      }).catch(() => null);
+      const io = req.app.get('io');
+      if (notifDoc && io) {
+        const emitUser = typeof io.emitToUser === 'function' ? io.emitToUser : (uid, ev, d) => io.to(`user:${uid}`).emit(ev, d);
+        emitUser(String(note.author._id), 'notification:new', notifDoc.toObject());
+      }
     }
 
     res.json(note);
