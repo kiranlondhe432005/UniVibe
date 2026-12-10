@@ -12,6 +12,7 @@ const noteSchema = new mongoose.Schema({
   fileUrl: { type: String, default: '' },
   fileName: { type: String, default: '' },
   fileSize: { type: String, default: '' },
+  fileGridFsId: { type: mongoose.Schema.Types.ObjectId, default: null },
   downloads: { type: Number, default: 0 },
   rating: { type: Number, default: 4.5 },
   ratingCount: { type: Number, default: 0 },

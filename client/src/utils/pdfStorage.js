@@ -1,4 +1,4 @@
-import { resolveBackendUrl } from '../config/api';
+import { API_URL, resolveBackendUrl } from '../config/api';
 
 const DB_NAME = 'univibe_pdf_store';
 const STORE_NAME = 'pdfs';
@@ -76,6 +76,10 @@ export async function deletePdfBlob(noteId) {
  */
 export async function resolveExactPdfUrl(note) {
   if (!note) return null;
+
+  if (note._id && note.fileUrl && note.fileUrl.startsWith('/uploads')) {
+    return `${API_URL}/notes/${note._id}/file`;
+  }
 
   if (note.fileUrl && note.fileUrl.startsWith('/uploads')) {
     return resolveBackendUrl(note.fileUrl);

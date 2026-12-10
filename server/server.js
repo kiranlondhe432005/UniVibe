@@ -47,6 +47,33 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
+// Fallback: serve /uploads/notes/:filename from MongoDB GridFS when uploaded from another laptop
+app.get('/uploads/notes/:filename', async (req, res) => {
+  try {
+    if (mongoose.connection.readyState !== 1 || !mongoose.connection.db) {
+      return res.status(404).json({ message: 'File not found' });
+    }
+    const safeFile = path.basename(req.params.filename);
+    const fileDoc = await mongoose.connection.db
+      .collection('noteFiles.files')
+      .findOne({ filename: safeFile });
+    if (!fileDoc?._id) {
+      return res.status(404).json({ message: 'File not found' });
+    }
+    const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'noteFiles' });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${safeFile}"`);
+    bucket
+      .openDownloadStream(fileDoc._id)
+      .on('error', () => {
+        if (!res.headersSent) res.status(404).end();
+      })
+      .pipe(res);
+  } catch {
+    if (!res.headersSent) res.status(404).end();
+  }
+});
+
 // Routes
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/users', require('./routes/users'));
