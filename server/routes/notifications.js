@@ -12,16 +12,18 @@ router.get('/', protect, async (req, res) => {
       return res.json([]);
     }
     const cutoff = new Date(Date.now() - ONE_HOUR_MS);
-    await Notification.deleteMany({
+    // Prune expired read notifications asynchronously so GET /notifications responds immediately
+    Notification.deleteMany({
       user: req.user._id,
       read: true,
       readAt: { $ne: null, $lte: cutoff },
-    });
+    }).catch(() => {});
 
     const notifications = await Notification.find({ user: req.user._id })
-      .populate('sender', 'name username profilePicture avatar role university department followers following')
+      .populate('sender', 'name username profilePicture avatar role')
       .sort({ createdAt: -1 })
-      .limit(50);
+      .limit(50)
+      .lean();
     res.json(notifications);
   } catch (err) {
     res.status(500).json({ message: err.message });

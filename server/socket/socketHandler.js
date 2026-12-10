@@ -316,9 +316,9 @@ function setupSocketServer(io, app) {
           docs.reverse().forEach(deliverRemoteEvent);
         } catch {}
       }
-      setTimeout(pollEvents, eventStreamActive ? 2500 : 650);
+      setTimeout(pollEvents, eventStreamActive ? 1500 : 300);
     };
-    setTimeout(pollEvents, 700);
+    setTimeout(pollEvents, 350);
   };
 
   if (mongoose.connection.readyState === 1) {

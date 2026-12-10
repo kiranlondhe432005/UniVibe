@@ -102,9 +102,11 @@ export default function UserProfileModal() {
 
   const isSelf = profile?._id && user?._id && String(profile._id) === String(user._id);
   const followingIds = Array.isArray(user?.followingIds) ? user.followingIds.map(String) : [];
-  const isFollowing =
-    Boolean(profile?.isFollowing) ||
-    (profile?._id ? followingIds.includes(String(profile._id)) : false);
+  const isFollowing = profile?._id
+    ? Array.isArray(user?.followingIds)
+      ? followingIds.includes(String(profile._id))
+      : Boolean(profile?.isFollowing)
+    : false;
   const online = profile?._id ? Boolean(profile.online || isUserOnline(profile._id)) : false;
 
   const displayName = profile?.name || 'UniVibe Member';

@@ -12,11 +12,12 @@ import { savePdfBlob, getPdfBlob, deletePdfBlob, resolveExactPdfUrl } from '../u
 import PdfAnnotationStudio from '../components/PdfAnnotationStudio';
 
 export default function Notes() {
-  const { user, incrementStat, awardVerifiedNoteXp, addNotification } = useAuth();
-  const { openProfileModal } = useSocket();
+  const { user, incrementStat, awardVerifiedNoteXp } = useAuth();
+  const { socket, openProfileModal } = useSocket();
   const [searchParams] = useSearchParams();
   const highlightedNoteId = searchParams.get('noteId');
-  const [allNotes, setAllNotes] = useState(getStoredNotes);
+  const [allNotes, setAllNotes] = useState([]);
+  const [loadingNotes, setLoadingNotes] = useState(true);
   const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [shareNoteTarget, setShareNoteTarget] = useState(null);
 
@@ -52,30 +53,80 @@ export default function Notes() {
     course: 'CS204',
     subject: 'Algorithms',
     professor: '',
+    assignedTeacher: '',
     tags: '',
-    pages: 12,
   });
+
+  const [teachersList, setTeachersList] = useState([]);
+  const [showProfDropdown, setShowProfDropdown] = useState(false);
+  const [showEditProfDropdown, setShowEditProfDropdown] = useState(false);
+  const [professorError, setProfessorError] = useState('');
 
   const [selectedFile, setSelectedFile] = useState(null);
   const [fileError, setFileError] = useState('');
   const fileInputRef = useRef(null);
   const editFileInputRef = useRef(null);
 
-  // Sync with server if online
+  // Fetch registered professors/teachers for Course Professor autocomplete
+  const loadTeachers = async () => {
+    try {
+      const { data } = await axios.get(`${API}/users/teachers`);
+      if (Array.isArray(data)) {
+        setTeachersList(data);
+      }
+    } catch {}
+  };
+
   useEffect(() => {
-    axios
-      .get(`${API}/notes`)
-      .then((r) => {
-        if (Array.isArray(r.data?.notes)) {
-          const serverNotes = r.data.notes;
-          const local = getStoredNotes();
-          const merged = mergeServerAndLocalNotes(serverNotes, local);
-          setAllNotes(merged);
-          saveStoredNotes(merged);
-        }
-      })
-      .catch(() => {});
+    loadTeachers();
   }, [user?._id]);
+
+  // Fetch notes cleanly from MongoDB (no stale demo flicker)
+  const loadNotesFromServer = async () => {
+    try {
+      const r = await axios.get(`${API}/notes`);
+      if (Array.isArray(r.data?.notes)) {
+        const merged = mergeServerAndLocalNotes(r.data.notes, getStoredNotes());
+        setAllNotes(merged);
+        saveStoredNotes(merged);
+      }
+    } catch (err) {
+      if (!err?.response) {
+        setAllNotes(getStoredNotes());
+      }
+    } finally {
+      setLoadingNotes(false);
+    }
+  };
+
+  useEffect(() => {
+    loadNotesFromServer();
+  }, [user?._id]);
+
+  // Real-time note status updates (verified / revision / published)
+  useEffect(() => {
+    if (!socket) return;
+    const handleNoteSync = ({ note } = {}) => {
+      if (note && note._id) {
+        setAllNotes((prev) => {
+          const exists = prev.some((n) => String(n._id) === String(note._id));
+          const next = exists
+            ? prev.map((n) => (String(n._id) === String(note._id) ? note : n))
+            : [note, ...prev];
+          saveStoredNotes(next);
+          return next;
+        });
+      } else {
+        loadNotesFromServer();
+      }
+    };
+    socket.on('note:audit_updated', handleNoteSync);
+    socket.on('note:published', handleNoteSync);
+    return () => {
+      socket.off('note:audit_updated', handleNoteSync);
+      socket.off('note:published', handleNoteSync);
+    };
+  }, [socket]);
 
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -225,6 +276,28 @@ export default function Notes() {
       return;
     }
 
+    const isTeacher = user?.role === 'teacher';
+    let resolvedTeacherId = newNote.assignedTeacher;
+    let resolvedProfessorName = newNote.professor;
+
+    if (!isTeacher && !resolvedTeacherId && teachersList.length > 0) {
+      const q = (newNote.professor || '').trim().toLowerCase();
+      const exact = teachersList.find(
+        (t) =>
+          (t.name || '').toLowerCase() === q ||
+          (t.username || '').toLowerCase() === q
+      );
+      if (exact) {
+        resolvedTeacherId = exact._id;
+        resolvedProfessorName = exact.name;
+      } else {
+        setProfessorError('Please select a registered Course Professor from the dropdown list.');
+        setShowProfDropdown(true);
+        return;
+      }
+    }
+
+    setProfessorError('');
     setUploading(true);
 
     try {
@@ -239,8 +312,10 @@ export default function Notes() {
         formData.append('description', newNote.description);
         formData.append('course', newNote.course);
         formData.append('subject', newNote.subject);
-        formData.append('professor', newNote.professor);
-        formData.append('pages', newNote.pages);
+        formData.append('professor', resolvedProfessorName || '');
+        if (resolvedTeacherId) {
+          formData.append('assignedTeacher', resolvedTeacherId);
+        }
         formData.append('tags', newNote.tags);
         formData.append('university', user?.university || 'SPPU');
 
@@ -250,10 +325,15 @@ export default function Notes() {
           await savePdfBlob(createdNote._id, selectedFile);
         }
       } catch (uploadErr) {
-        // Offline fallback: store actual PDF binary in IndexedDB
+        if (uploadErr?.response) {
+          const msg = uploadErr.response.data?.message || 'Failed to upload PDF study guide.';
+          setProfessorError(msg);
+          showToast(msg);
+          setUploading(false);
+          return;
+        }
+        // Offline fallback: store actual PDF binary in IndexedDB only when server is unreachable
       }
-
-      const isTeacher = user?.role === 'teacher';
 
       if (!createdNote) {
         const offlineId = 'n-' + Date.now();
@@ -264,8 +344,8 @@ export default function Notes() {
           description: newNote.description,
           course: newNote.course,
           subject: newNote.subject,
-          professor: newNote.professor,
-          pages: Number(newNote.pages) || 12,
+          professor: resolvedProfessorName,
+          assignedTeacher: resolvedTeacherId || null,
           tags: newNote.tags.split(',').map((t) => t.trim()).filter(Boolean),
           university: user?.university || 'SPPU',
           downloads: 0,
@@ -287,20 +367,21 @@ export default function Notes() {
         };
       }
 
-      const updated = [createdNote, ...allNotes];
+      const updated = [createdNote, ...allNotes.filter((n) => String(n._id) !== String(createdNote._id))];
       setAllNotes(updated);
       saveStoredNotes(updated);
 
       incrementStat('notesUploaded', 1);
 
       setShowUploadModal(false);
+      setShowProfDropdown(false);
       showToast(
         isTeacher
           ? 'Vault PDF published & faculty verified!'
-          : 'PDF submitted to Teacher Verification Desk! You will earn +10 XP once verified by a teacher.'
+          : `PDF sent to ${resolvedProfessorName || 'your selected professor'} for verification! You will earn +10 XP once verified.`
       );
 
-      setNewNote({ title: '', description: '', course: 'CS204', subject: '', professor: '', tags: '', pages: 12 });
+      setNewNote({ title: '', description: '', course: 'CS204', subject: 'Algorithms', professor: '', assignedTeacher: '', tags: '' });
       setSelectedFile(null);
       setFileError('');
     } catch (err) {
@@ -330,8 +411,10 @@ export default function Notes() {
         formData.append('course', editNoteModal.course);
         formData.append('subject', editNoteModal.subject);
         formData.append('professor', editNoteModal.professor || '');
+        if (editNoteModal.assignedTeacher) {
+          formData.append('assignedTeacher', typeof editNoteModal.assignedTeacher === 'object' ? editNoteModal.assignedTeacher._id : editNoteModal.assignedTeacher);
+        }
         formData.append('description', editNoteModal.description || '');
-        formData.append('pages', editNoteModal.pages || 1);
         formData.append('tags', editNoteModal.tags || '');
         formData.append('resubmit', String(isResubmit));
         if (editNoteModal.newFile) {
@@ -405,12 +488,6 @@ export default function Notes() {
       awardVerifiedNoteXp(targetNote.author, 10);
     }
     axios.post(`${API}/notes/${id}/verify`).catch(() => {});
-    addNotification({
-      type: 'note',
-      title: 'Note Verified by Faculty! 🎓',
-      message: `Your study guide "${title}" has been verified and published to the public vault${shouldAwardXp ? ' (+10 XP awarded!)' : ''}.`,
-      link: '/notes',
-    });
     if (teacherAnnotateNote && teacherAnnotateNote._id === id) {
       setTeacherAnnotateNote(null);
     }
@@ -448,13 +525,6 @@ export default function Notes() {
         annotatedPreview,
       }).catch(() => {});
     } catch (e) {}
-
-    addNotification({
-      type: 'warning',
-      title: 'Faculty PDF Markup Attached ⚠️',
-      message: `Faculty marked corrections on "${title}": "${feedbackText}". Circles and underlines have been added. Please check and resubmit.`,
-      link: '/notes',
-    });
 
     showToast(`⚠️ Revision with markup dispatched to student for "${title}".`);
     setTeacherAnnotateNote(null);
@@ -579,7 +649,12 @@ export default function Notes() {
 
             {/* Notes Grid */}
             <div className="uv-grid-cards">
-              {filtered.length === 0 ? (
+              {loadingNotes ? (
+                <div className="card" style={{ gridColumn: '1 / -1', padding: '3.5rem', backgroundColor: '#FFFFFF', textAlign: 'center' }}>
+                  <div className="spinner" style={{ margin: '0 auto 0.75rem' }} />
+                  <div style={{ fontSize: '0.875rem', fontWeight: 600, color: '#6B7280' }}>Loading study guides...</div>
+                </div>
+              ) : filtered.length === 0 ? (
                 <div className="card" style={{ gridColumn: '1 / -1', padding: '3.5rem', backgroundColor: '#FFFFFF', textAlign: 'center' }}>
                   <span className="material-symbols-outlined" style={{ fontSize: 48, color: '#9CA3AF', marginBottom: '0.5rem' }}>
                     menu_book
@@ -724,7 +799,7 @@ export default function Notes() {
                         </div>
 
                         <div style={{ fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.75rem' }}>
-                          {note.university} • {note.professor || 'Course Staff'} • {note.pages || 12} pages
+                          {note.university} • {note.professor || 'Course Staff'}
                           {note.author?.name && (
                             <span>
                               {' '}• By{' '}
@@ -971,15 +1046,161 @@ export default function Notes() {
                 </div>
               </div>
 
-              <div>
-                <label className="form-label">Course Professor</label>
-                <input
-                  type="text"
-                  placeholder="Prof. Leiserson"
-                  value={newNote.professor}
-                  onChange={(e) => setNewNote({ ...newNote, professor: e.target.value })}
-                  className="form-input"
-                />
+              <div style={{ position: 'relative' }}>
+                <label className="form-label">
+                  Course Professor {user?.role !== 'teacher' ? '*' : ''}
+                </label>
+                <div style={{ position: 'relative' }}>
+                  <input
+                    type="text"
+                    placeholder="Type professor name (e.g. RN Chaudhari)..."
+                    value={newNote.professor}
+                    onFocus={() => {
+                      if (teachersList.length === 0) loadTeachers();
+                      setShowProfDropdown(true);
+                    }}
+                    onBlur={() => setTimeout(() => setShowProfDropdown(false), 180)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setNewNote({ ...newNote, professor: val, assignedTeacher: '' });
+                      setProfessorError('');
+                      setShowProfDropdown(true);
+                    }}
+                    className="form-input"
+                    autoComplete="off"
+                    style={{ paddingRight: newNote.professor ? '2rem' : undefined }}
+                  />
+                  {newNote.professor && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewNote({ ...newNote, professor: '', assignedTeacher: '' });
+                        setProfessorError('');
+                        setShowProfDropdown(true);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        right: 8,
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        color: '#9CA3AF',
+                        display: 'flex',
+                        cursor: 'pointer',
+                      }}
+                      title="Clear professor"
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: 17 }}>close</span>
+                    </button>
+                  )}
+                </div>
+
+                {newNote.assignedTeacher ? (
+                  <div style={{ fontSize: '0.75rem', color: '#16A34A', fontWeight: 600, marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <span className="material-symbols-outlined" style={{ fontSize: 15 }}>verified_user</span>
+                    Will be sent directly to {newNote.professor} for verification
+                  </div>
+                ) : user?.role !== 'teacher' && (
+                  <div style={{ fontSize: '0.6875rem', color: professorError ? '#DC2626' : '#6B7280', marginTop: 4, fontWeight: professorError ? 600 : 400 }}>
+                    {professorError || 'Select a registered faculty member from the list so only they receive your note.'}
+                  </div>
+                )}
+
+                {showProfDropdown && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: '100%',
+                      left: 0,
+                      right: 0,
+                      marginTop: 4,
+                      backgroundColor: '#FFFFFF',
+                      border: '1px solid #E5E7EB',
+                      borderRadius: '0.75rem',
+                      boxShadow: '0 14px 32px rgba(0,0,0,0.14)',
+                      maxHeight: 220,
+                      overflowY: 'auto',
+                      zIndex: 80,
+                      padding: '0.35rem',
+                    }}
+                  >
+                    {(() => {
+                      const q = (newNote.professor || '').trim().replace(/^@/, '').toLowerCase();
+                      const matched = teachersList.filter(
+                        (t) =>
+                          !q ||
+                          (t.name || '').toLowerCase().includes(q) ||
+                          (t.username || '').toLowerCase().includes(q) ||
+                          (t.department || '').toLowerCase().includes(q) ||
+                          (t.university || '').toLowerCase().includes(q)
+                      );
+                      if (matched.length === 0) {
+                        return (
+                          <div style={{ padding: '0.75rem', fontSize: '0.75rem', color: '#6B7280', textAlign: 'center' }}>
+                            No registered professor matching &ldquo;{newNote.professor}&rdquo;.
+                          </div>
+                        );
+                      }
+                      return matched.map((t) => (
+                        <button
+                          key={t._id}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setNewNote({ ...newNote, professor: t.name, assignedTeacher: t._id });
+                            setProfessorError('');
+                            setShowProfDropdown(false);
+                          }}
+                          style={{
+                            width: '100%',
+                            textAlign: 'left',
+                            padding: '0.5rem 0.625rem',
+                            borderRadius: '0.5rem',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.625rem',
+                            cursor: 'pointer',
+                            backgroundColor: String(newNote.assignedTeacher) === String(t._id) ? '#F0FDF4' : 'transparent',
+                          }}
+                        >
+                          {t.profilePicture || t.avatar ? (
+                            <img
+                              src={t.profilePicture || t.avatar}
+                              alt={t.name}
+                              style={{ width: 30, height: 30, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
+                            />
+                          ) : (
+                            <div
+                              style={{
+                                width: 30,
+                                height: 30,
+                                borderRadius: '50%',
+                                backgroundColor: '#FEF3C7',
+                                color: '#B45309',
+                                fontWeight: 800,
+                                fontSize: '0.75rem',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {(t.name || 'P').slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {t.name}{' '}
+                              {t.username && <span style={{ fontWeight: 500, color: '#6B7280', fontSize: '0.75rem' }}>@{t.username}</span>}
+                            </div>
+                            <div style={{ fontSize: '0.6875rem', color: '#6B7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {t.department || 'Faculty'} • {t.university || 'UniVibe'}
+                            </div>
+                          </div>
+                        </button>
+                      ));
+                    })()}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -994,27 +1215,15 @@ export default function Notes() {
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.75rem' }}>
-                <div>
-                  <label className="form-label">Tags (comma separated)</label>
-                  <input
-                    type="text"
-                    placeholder="graphs, DP, midterm"
-                    value={newNote.tags}
-                    onChange={(e) => setNewNote({ ...newNote, tags: e.target.value })}
-                    className="form-input"
-                  />
-                </div>
-                <div>
-                  <label className="form-label">Page Count</label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={newNote.pages}
-                    onChange={(e) => setNewNote({ ...newNote, pages: Number(e.target.value) })}
-                    className="form-input"
-                  />
-                </div>
+              <div>
+                <label className="form-label">Tags (comma separated)</label>
+                <input
+                  type="text"
+                  placeholder="graphs, DP, midterm"
+                  value={newNote.tags}
+                  onChange={(e) => setNewNote({ ...newNote, tags: e.target.value })}
+                  className="form-input"
+                />
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
@@ -1096,14 +1305,86 @@ export default function Notes() {
                 </div>
               </div>
 
-              <div>
+              <div style={{ position: 'relative' }}>
                 <label className="form-label">Course Professor</label>
                 <input
                   type="text"
                   value={editNoteModal.professor || ''}
-                  onChange={(e) => setEditNoteModal({ ...editNoteModal, professor: e.target.value })}
+                  onFocus={() => {
+                    if (teachersList.length === 0) loadTeachers();
+                    setShowEditProfDropdown(true);
+                  }}
+                  onBlur={() => setTimeout(() => setShowEditProfDropdown(false), 180)}
+                  onChange={(e) =>
+                    setEditNoteModal({ ...editNoteModal, professor: e.target.value, assignedTeacher: '' })
+                  }
                   className="form-input"
+                  autoComplete="off"
                 />
+                {showEditProfDropdown && teachersList.length > 0 && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: '100%',
+                      left: 0,
+                      right: 0,
+                      marginTop: 4,
+                      backgroundColor: '#FFFFFF',
+                      border: '1px solid #E5E7EB',
+                      borderRadius: '0.75rem',
+                      boxShadow: '0 14px 32px rgba(0,0,0,0.14)',
+                      maxHeight: 200,
+                      overflowY: 'auto',
+                      zIndex: 80,
+                      padding: '0.35rem',
+                    }}
+                  >
+                    {teachersList
+                      .filter((t) => {
+                        const q = (editNoteModal.professor || '').trim().replace(/^@/, '').toLowerCase();
+                        return (
+                          !q ||
+                          (t.name || '').toLowerCase().includes(q) ||
+                          (t.username || '').toLowerCase().includes(q) ||
+                          (t.department || '').toLowerCase().includes(q)
+                        );
+                      })
+                      .map((t) => (
+                        <button
+                          key={t._id}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setEditNoteModal({
+                              ...editNoteModal,
+                              professor: t.name,
+                              assignedTeacher: t._id,
+                            });
+                            setShowEditProfDropdown(false);
+                          }}
+                          style={{
+                            width: '100%',
+                            textAlign: 'left',
+                            padding: '0.45rem 0.625rem',
+                            borderRadius: '0.5rem',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.5rem',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#111827' }}>
+                              {t.name} {t.username ? <span style={{ color: '#6B7280', fontWeight: 500 }}>@{t.username}</span> : null}
+                            </div>
+                            <div style={{ fontSize: '0.6875rem', color: '#6B7280' }}>
+                              {t.department || 'Faculty'} • {t.university || 'UniVibe'}
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1117,26 +1398,14 @@ export default function Notes() {
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.75rem' }}>
-                <div>
-                  <label className="form-label">Tags (comma separated)</label>
-                  <input
-                    type="text"
-                    value={editNoteModal.tags || ''}
-                    onChange={(e) => setEditNoteModal({ ...editNoteModal, tags: e.target.value })}
-                    className="form-input"
-                  />
-                </div>
-                <div>
-                  <label className="form-label">Page Count</label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={editNoteModal.pages || 1}
-                    onChange={(e) => setEditNoteModal({ ...editNoteModal, pages: e.target.value })}
-                    className="form-input"
-                  />
-                </div>
+              <div>
+                <label className="form-label">Tags (comma separated)</label>
+                <input
+                  type="text"
+                  value={editNoteModal.tags || ''}
+                  onChange={(e) => setEditNoteModal({ ...editNoteModal, tags: e.target.value })}
+                  className="form-input"
+                />
               </div>
 
               {/* Replace PDF option */}

@@ -637,11 +637,33 @@ export function AuthProvider({ children }) {
     }
   };
 
-  // Follow / Unfollow peer action: only affects target's followers & current user's following
+  // Follow / Unfollow peer action: optimistic instant UI update + server sync
   const followUser = async (targetUserId) => {
     if (!targetUserId || !user || String(targetUserId) === String(user._id)) {
       return null;
     }
+
+    const targetIdStr = String(targetUserId);
+    const prevFollowingIds = Array.isArray(user.followingIds) ? [...user.followingIds].map(String) : [];
+    const prevFollowingCount = Number(user.following) || 0;
+    const wasFollowing = prevFollowingIds.includes(targetIdStr);
+    const optimisticIds = wasFollowing
+      ? prevFollowingIds.filter((fid) => fid !== targetIdStr)
+      : [...prevFollowingIds, targetIdStr];
+    const optimisticCount = Math.max(0, prevFollowingCount + (wasFollowing ? -1 : 1));
+
+    // Apply immediately so Follow/Unfollow feels instantaneous
+    setUser((prev) => {
+      if (!prev) return prev;
+      const updated = {
+        ...prev,
+        following: optimisticCount,
+        followingIds: optimisticIds,
+      };
+      safeSetStorage('uvUser', JSON.stringify(updated));
+      saveUserToDb(updated);
+      return updated;
+    });
 
     if (token && isTokenValid(token)) {
       try {
@@ -663,37 +685,28 @@ export function AuthProvider({ children }) {
         }
       } catch (err) {
         if (err?.response) {
+          // Roll back optimistic state on explicit server rejection
+          setUser((prev) => {
+            if (!prev) return prev;
+            const rolledBack = {
+              ...prev,
+              following: prevFollowingCount,
+              followingIds: prevFollowingIds,
+            };
+            safeSetStorage('uvUser', JSON.stringify(rolledBack));
+            saveUserToDb(rolledBack);
+            return rolledBack;
+          });
           throw new Error(err.response.data?.message || 'Unable to follow user');
         }
       }
     }
 
-    // Offline fallback
-    const currentFollowingIds = Array.isArray(user.followingIds) ? [...user.followingIds] : [];
-    const targetIdStr = String(targetUserId);
-    const already = currentFollowingIds.includes(targetIdStr);
-    const nextFollowingIds = already
-      ? currentFollowingIds.filter((fid) => fid !== targetIdStr)
-      : [...currentFollowingIds, targetIdStr];
-    const nextFollowingCount = Math.max(0, (Number(user.following) || 0) + (already ? -1 : 1));
-
-    setUser((prev) => {
-      if (!prev) return prev;
-      const updated = {
-        ...prev,
-        following: nextFollowingCount,
-        followingIds: nextFollowingIds,
-      };
-      safeSetStorage('uvUser', JSON.stringify(updated));
-      saveUserToDb(updated);
-      return updated;
-    });
-
     return {
       success: true,
-      following: !already,
-      followingIds: nextFollowingIds,
-      currentUserFollowing: nextFollowingCount,
+      following: !wasFollowing,
+      followingIds: optimisticIds,
+      currentUserFollowing: optimisticCount,
     };
   };
 

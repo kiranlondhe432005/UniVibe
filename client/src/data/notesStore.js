@@ -145,13 +145,20 @@ export function saveStoredNotes(notes) {
 }
 
 // Filter notes for the current user:
-// - Teachers can see ALL notes (verified & pending & rejected)
-// - Students can see: ALL verified notes + ONLY their OWN pending or rejected notes
+// - Teachers see verified notes, their own notes, and notes assigned specifically to them
+// - Students see verified notes + ONLY their own pending/rejected notes
 export function filterNotesForUser(allNotes, currentUser) {
   if (!currentUser) return allNotes.filter((n) => n.verified);
-  if (currentUser.role === 'teacher') return allNotes;
-
   const currentUserId = String(currentUser._id || '');
+  if (currentUser.role === 'teacher') {
+    return allNotes.filter((n) => {
+      if (n.verified) return true;
+      const authorId = String(n.author?._id || n.author || '');
+      const assignedId = String(n.assignedTeacher?._id || n.assignedTeacher || '');
+      return (authorId && authorId === currentUserId) || (assignedId && assignedId === currentUserId);
+    });
+  }
+
   return allNotes.filter((n) => {
     if (n.verified) return true;
     const authorId = String(n.author?._id || n.author || '');
@@ -159,18 +166,22 @@ export function filterNotesForUser(allNotes, currentUser) {
   });
 }
 
-// Get non-verified notes for the teacher audit desk
-export function getPendingAuditNotes(allNotes) {
-  return allNotes.filter((n) => !n.verified || n.status === 'pending');
+// Get non-verified notes assigned to a specific teacher for the audit desk
+export function getPendingAuditNotes(allNotes, teacherId = null) {
+  return allNotes.filter((n) => {
+    if (n.verified) return false;
+    if (!teacherId) return true;
+    const assignedId = String(n.assignedTeacher?._id || n.assignedTeacher || '');
+    return assignedId === String(teacherId);
+  });
 }
 
-// Merge server-persisted notes with any offline-only local notes without letting stale local entries override server data
+// Merge server-persisted notes with only truly offline-created notes (never re-inject stale demo notes)
 export function mergeServerAndLocalNotes(serverNotes, localNotes) {
-  const merged = [...serverNotes];
+  const merged = Array.isArray(serverNotes) ? [...serverNotes] : [];
   (localNotes || []).forEach((ln) => {
-    const isSeedDemo = /^n[1-6]$/.test(String(ln._id || ''));
     const alreadyExists = merged.some((m) => String(m._id) === String(ln._id));
-    if (!alreadyExists && (isSeedDemo || ln.offlineOnly)) {
+    if (!alreadyExists && ln.offlineOnly) {
       merged.push(ln);
     }
   });

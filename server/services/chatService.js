@@ -42,23 +42,44 @@ async function createAndEmitMessage({ io, isUserOnline, senderUser, payload }) {
   }
 
   let receiverDoc = null;
-  if (rawReceiverId && mongoose.Types.ObjectId.isValid(rawReceiverId)) {
-    receiverDoc = await User.findById(rawReceiverId).select(
-      'name username profilePicture avatar role university department'
-    );
+  let conv = null;
+
+  if (
+    rawReceiverId &&
+    mongoose.Types.ObjectId.isValid(rawReceiverId) &&
+    conversationId &&
+    mongoose.Types.ObjectId.isValid(conversationId)
+  ) {
+    const [rDoc, cDoc] = await Promise.all([
+      User.findById(rawReceiverId)
+        .select('name username profilePicture avatar role university department')
+        .lean(),
+      Conversation.findById(conversationId),
+    ]);
+    receiverDoc = rDoc;
+    conv = cDoc;
+    if (!conv || !conv.participants.some((p) => String(p) === senderId)) {
+      throw new Error('Not authorized to access this conversation');
+    }
+  } else if (rawReceiverId && mongoose.Types.ObjectId.isValid(rawReceiverId)) {
+    receiverDoc = await User.findById(rawReceiverId)
+      .select('name username profilePicture avatar role university department')
+      .lean();
   } else if (receiverUsername) {
     const cleanUname = String(receiverUsername).trim().replace(/^@/, '');
     receiverDoc = await User.findOne({
       username: new RegExp(`^${cleanUname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
-    }).select('name username profilePicture avatar role university department');
+    })
+      .select('name username profilePicture avatar role university department')
+      .lean();
   } else if (conversationId && mongoose.Types.ObjectId.isValid(conversationId)) {
-    const convCheck = await Conversation.findById(conversationId);
-    if (convCheck && convCheck.participants.some((p) => String(p) === senderId)) {
-      const otherId = convCheck.participants.find((p) => String(p) !== senderId);
+    conv = await Conversation.findById(conversationId);
+    if (conv && conv.participants.some((p) => String(p) === senderId)) {
+      const otherId = conv.participants.find((p) => String(p) !== senderId);
       if (otherId) {
-        receiverDoc = await User.findById(otherId).select(
-          'name username profilePicture avatar role university department'
-        );
+        receiverDoc = await User.findById(otherId)
+          .select('name username profilePicture avatar role university department')
+          .lean();
       }
     }
   }
@@ -72,14 +93,15 @@ async function createAndEmitMessage({ io, isUserOnline, senderUser, payload }) {
     throw new Error('Cannot send a message to yourself');
   }
 
-  let conv = null;
-  if (conversationId && mongoose.Types.ObjectId.isValid(conversationId)) {
-    conv = await Conversation.findById(conversationId);
-    if (!conv || !conv.participants.some((p) => String(p) === senderId)) {
-      throw new Error('Not authorized to access this conversation');
+  if (!conv) {
+    if (conversationId && mongoose.Types.ObjectId.isValid(conversationId)) {
+      conv = await Conversation.findById(conversationId);
+      if (!conv || !conv.participants.some((p) => String(p) === senderId)) {
+        throw new Error('Not authorized to access this conversation');
+      }
+    } else {
+      conv = await findOrCreateConversation(senderId, receiverId);
     }
-  } else {
-    conv = await findOrCreateConversation(senderId, receiverId);
   }
 
   const trimmedContent = String(content || '').trim();
@@ -112,22 +134,18 @@ async function createAndEmitMessage({ io, isUserOnline, senderUser, payload }) {
       ? `Shared ${sharedPost.postType === 'note' ? 'Note' : 'Post'}: ${sharedPost.title || sharedPost.content?.slice(0, 40) || 'View Post'}`
       : trimmedContent;
 
-  await Conversation.findByIdAndUpdate(conv._id, {
-    lastMessage: messageDoc._id,
-    lastMessageText: previewText,
-    lastMessageAt: messageDoc.createdAt,
-  });
+  const senderSummary = {
+    _id: senderUser._id,
+    name: senderUser.name,
+    username: senderUser.username,
+    profilePicture: senderUser.profilePicture || senderUser.avatar || '',
+    avatar: senderUser.profilePicture || senderUser.avatar || '',
+    role: senderUser.role,
+  };
 
   const populatedMsg = {
     ...messageDoc.toObject(),
-    sender: {
-      _id: senderUser._id,
-      name: senderUser.name,
-      username: senderUser.username,
-      profilePicture: senderUser.profilePicture || senderUser.avatar || '',
-      avatar: senderUser.profilePicture || senderUser.avatar || '',
-      role: senderUser.role,
-    },
+    sender: senderSummary,
     receiver: {
       _id: receiverDoc._id,
       name: receiverDoc.name,
@@ -138,41 +156,46 @@ async function createAndEmitMessage({ io, isUserOnline, senderUser, payload }) {
     },
   };
 
-  const notifDoc = await Notification.create({
+  const notifId = new mongoose.Types.ObjectId();
+  const notifData = {
+    _id: notifId,
     user: receiverId,
     sender: senderId,
     senderName: senderUser.name,
     senderUsername: senderUser.username || '',
-    senderAvatar: senderUser.profilePicture || senderUser.avatar || '',
+    senderAvatar: senderSummary.profilePicture,
     title: messageType === 'shared_post' ? 'Post Shared With You' : 'New Message',
     message:
       messageType === 'shared_post'
         ? `${senderUser.name} (@${senderUser.username || 'scholar'}) shared a ${sharedPost.postType === 'note' ? 'study note' : 'feed post'} with you.`
         : `${senderUser.name}: ${trimmedContent.slice(0, 80)}`,
     type: messageType === 'shared_post' ? 'share' : 'message',
+    read: false,
     link: `/chat?userId=${senderId}`,
-  }).catch(() => null);
+    createdAt: new Date(),
+  };
 
+  // Emit real-time chat & notification immediately while conversation preview & notification persist in parallel
   if (io) {
     const emitUser = typeof io.emitToUser === 'function'
       ? io.emitToUser
       : (uid, ev, data) => io.to(`user:${uid}`).emit(ev, data);
     emitUser(receiverId, 'chat:message', populatedMsg);
     emitUser(senderId, 'chat:message', populatedMsg);
-    if (notifDoc) {
-      emitUser(receiverId, 'notification:new', {
-        ...notifDoc.toObject(),
-        sender: {
-          _id: senderUser._id,
-          name: senderUser.name,
-          username: senderUser.username,
-          profilePicture: senderUser.profilePicture || senderUser.avatar || '',
-          avatar: senderUser.profilePicture || senderUser.avatar || '',
-          role: senderUser.role,
-        },
-      });
-    }
+    emitUser(receiverId, 'notification:new', {
+      ...notifData,
+      sender: senderSummary,
+    });
   }
+
+  Promise.all([
+    Conversation.findByIdAndUpdate(conv._id, {
+      lastMessage: messageDoc._id,
+      lastMessageText: previewText,
+      lastMessageAt: messageDoc.createdAt,
+    }),
+    Notification.create(notifData),
+  ]).catch(() => {});
 
   return { conversation: conv, message: populatedMsg };
 }

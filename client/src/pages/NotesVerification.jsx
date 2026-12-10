@@ -1,48 +1,72 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import Topbar from '../components/Topbar';
 import { useAuth, API } from '../context/AuthContext';
+import { useSocket } from '../context/SocketContext';
 import axios from 'axios';
-import { getStoredNotes, saveStoredNotes, getPendingAuditNotes, mergeServerAndLocalNotes } from '../data/notesStore';
+import { getStoredNotes, saveStoredNotes, getPendingAuditNotes } from '../data/notesStore';
 import PdfAnnotationStudio from '../components/PdfAnnotationStudio';
 
 export default function NotesVerification() {
-  const { user, awardVerifiedNoteXp, addNotification } = useAuth();
-  const [allNotes, setAllNotes] = useState(getStoredNotes);
+  const { user, awardVerifiedNoteXp } = useAuth();
+  const { socket } = useSocket();
+  const [pendingNotes, setPendingNotes] = useState([]);
+  const [loadingQueue, setLoadingQueue] = useState(true);
   const [selectedId, setSelectedId] = useState(null);
   const [annotateNote, setAnnotateNote] = useState(null);
   const [toastMessage, setToastMessage] = useState('');
 
-  // Live Auto-Sync with LocalStorage & Backend Queue
-  const refreshQueue = () => {
-    const current = getStoredNotes();
-    setAllNotes(current);
-    axios
-      .get(`${API}/notes`)
-      .then((r) => {
-        if (Array.isArray(r.data?.notes)) {
-          const merged = mergeServerAndLocalNotes(r.data.notes, getStoredNotes());
-          setAllNotes(merged);
-          saveStoredNotes(merged);
-        }
-      })
-      .catch(() => {});
-  };
+  const refreshQueue = useCallback(async () => {
+    try {
+      const r = await axios.get(`${API}/notes/audit-queue`);
+      if (Array.isArray(r.data?.pendingNotes)) {
+        setPendingNotes(r.data.pendingNotes);
+      } else if (Array.isArray(r.data)) {
+        setPendingNotes(r.data);
+      }
+    } catch (err) {
+      if (!err?.response) {
+        setPendingNotes(getPendingAuditNotes(getStoredNotes(), user?._id));
+      }
+    } finally {
+      setLoadingQueue(false);
+    }
+  }, [user?._id]);
 
   useEffect(() => {
     refreshQueue();
-    window.addEventListener('storage', refreshQueue);
     window.addEventListener('focus', refreshQueue);
-    const interval = setInterval(refreshQueue, 1500);
     return () => {
-      window.removeEventListener('storage', refreshQueue);
       window.removeEventListener('focus', refreshQueue);
-      clearInterval(interval);
     };
-  }, []);
+  }, [refreshQueue]);
 
-  const pendingNotes = getPendingAuditNotes(allNotes);
+  // Real-time updates when a student sends or updates a note assigned to this teacher
+  useEffect(() => {
+    if (!socket) return;
+    const handleAuditUpdate = ({ action, note } = {}) => {
+      if (!note?._id) {
+        refreshQueue();
+        return;
+      }
+      if (action === 'verified') {
+        setPendingNotes((prev) => prev.filter((n) => String(n._id) !== String(note._id)));
+      } else {
+        setPendingNotes((prev) => {
+          const exists = prev.some((n) => String(n._id) === String(note._id));
+          return exists
+            ? prev.map((n) => (String(n._id) === String(note._id) ? note : n))
+            : [note, ...prev];
+        });
+      }
+    };
+    socket.on('note:audit_updated', handleAuditUpdate);
+    return () => {
+      socket.off('note:audit_updated', handleAuditUpdate);
+    };
+  }, [socket, refreshQueue]);
+
   const activeNote = pendingNotes.find((n) => n._id === selectedId) || pendingNotes[0] || null;
 
   const showToast = (msg) => {
@@ -53,40 +77,26 @@ export default function NotesVerification() {
   // Approve & Verify
   const handleApprove = async (noteOrId) => {
     const id = typeof noteOrId === 'object' ? noteOrId._id : noteOrId;
-    const note = allNotes.find((n) => n._id === id);
+    const note = pendingNotes.find((n) => String(n._id) === String(id));
     const title = note?.title || 'Document';
     const shouldAwardXp = Boolean(note && !note.verified && !note.xpAwarded);
 
-    const updated = allNotes.map((item) =>
-      item._id === id
-        ? {
-            ...item,
-            verified: true,
-            status: 'approved',
-            reviewFeedback: '',
-            xpAwarded: Boolean(item.xpAwarded || shouldAwardXp),
-          }
+    setPendingNotes((prev) => prev.filter((item) => String(item._id) !== String(id)));
+
+    const cached = getStoredNotes().map((item) =>
+      String(item._id) === String(id)
+        ? { ...item, verified: true, status: 'approved', reviewFeedback: '', xpAwarded: true }
         : item
     );
-    setAllNotes(updated);
-    saveStoredNotes(updated);
+    saveStoredNotes(cached);
 
     if (shouldAwardXp && note?.author) {
       awardVerifiedNoteXp(note.author, 10);
     }
 
-    try {
-      await axios.post(`${API}/notes/${id}/verify`).catch(() => {});
-    } catch (e) {}
+    await axios.post(`${API}/notes/${id}/verify`).catch(() => {});
 
-    addNotification({
-      type: 'note',
-      title: 'Note Verified by Faculty! 🎓',
-      message: `Your study guide "${title}" has been audited and approved by ${user?.name || 'Faculty'}${shouldAwardXp ? ' (+10 XP awarded!)' : ''}. It is now publicly visible in the vault.`,
-      link: '/notes',
-    });
-
-    if (annotateNote && annotateNote._id === id) {
+    if (annotateNote && String(annotateNote._id) === String(id)) {
       setAnnotateNote(null);
     }
 
@@ -101,36 +111,27 @@ export default function NotesVerification() {
     const title = annotateNote.title;
     const feedbackText = reason.trim() || 'Please correct the circled mistakes and resubmit.';
 
-    const updated = allNotes.map((item) =>
-      item._id === id
-        ? {
-            ...item,
-            verified: false,
-            status: 'rejected',
-            reviewFeedback: feedbackText,
-            annotations: annotations || [],
-            annotatedPreview: annotatedPreview || '',
-          }
-        : item
+    setPendingNotes((prev) =>
+      prev.map((item) =>
+        String(item._id) === String(id)
+          ? {
+              ...item,
+              verified: false,
+              status: 'rejected',
+              reviewFeedback: feedbackText,
+              annotations: annotations || [],
+            }
+          : item
+      )
     );
 
-    setAllNotes(updated);
-    saveStoredNotes(updated);
-
-    try {
-      await axios.post(`${API}/notes/${id}/reject`, {
+    await axios
+      .post(`${API}/notes/${id}/reject`, {
         reason: feedbackText,
         annotations,
         annotatedPreview,
-      }).catch(() => {});
-    } catch (e) {}
-
-    addNotification({
-      type: 'warning',
-      title: 'Faculty PDF Markup Attached ⚠️',
-      message: `Faculty marked corrections on "${title}": "${feedbackText}". Circles and underlines have been added. Please check and resubmit.`,
-      link: '/notes',
-    });
+      })
+      .catch(() => {});
 
     showToast(`⚠️ Revision with markup dispatched to student for "${title}".`);
     setAnnotateNote(null);
@@ -170,7 +171,14 @@ export default function NotesVerification() {
               </div>
             </div>
 
-            {pendingNotes.length === 0 ? (
+            {loadingQueue ? (
+              <div className="card" style={{ padding: '3.5rem 2rem', backgroundColor: '#FFFFFF', textAlign: 'center' }}>
+                <div className="spinner" style={{ margin: '0 auto 0.75rem' }} />
+                <div style={{ fontSize: '0.875rem', fontWeight: 600, color: '#6B7280' }}>
+                  Loading your verification queue...
+                </div>
+              </div>
+            ) : pendingNotes.length === 0 ? (
               <div className="card anim-fade-in-up" style={{ padding: '4rem 2rem', backgroundColor: '#FFFFFF', textAlign: 'center' }}>
                 <span className="material-symbols-outlined" style={{ fontSize: 56, color: '#10B981', marginBottom: '1rem' }}>
                   verified_user
@@ -229,8 +237,6 @@ export default function NotesVerification() {
                         </h3>
                         <div style={{ fontSize: '0.75rem', color: '#6B7280', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                           <span>By <strong>{authorName}</strong> ({universityName})</span>
-                          <span>•</span>
-                          <span>{item.pages || 1} pages</span>
                         </div>
                         {item.fileName && (
                           <div style={{ marginTop: '0.5rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.6875rem', color: '#2563EB', backgroundColor: '#EFF6FF', padding: '0.2rem 0.5rem', borderRadius: '4px' }}>
@@ -254,7 +260,7 @@ export default function NotesVerification() {
                           <span className="badge badge-gray">{activeNote.subject}</span>
                         </div>
                         <span style={{ fontSize: '0.75rem', color: '#6B7280' }}>
-                          {activeNote.pages || 1} Pages • {activeNote.fileSize || 'Standard Document'}
+                          {activeNote.fileSize || 'PDF Document'}
                         </span>
                       </div>
 
