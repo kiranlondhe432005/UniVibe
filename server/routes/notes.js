@@ -41,6 +41,26 @@ function isDbConnected() {
   return mongoose.connection.readyState === 1;
 }
 
+function getNoteBucket() {
+  if (!isDbConnected() || !mongoose.connection.db) return null;
+  return new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'noteFiles' });
+}
+
+function uploadDiskFileToGridFS(filePath, filename, contentType = 'application/pdf') {
+  return new Promise((resolve, reject) => {
+    const bucket = getNoteBucket();
+    if (!bucket || !filePath || !fs.existsSync(filePath)) {
+      return resolve(null);
+    }
+    const uploadStream = bucket.openUploadStream(filename, { contentType });
+    fs.createReadStream(filePath)
+      .on('error', reject)
+      .pipe(uploadStream)
+      .on('error', reject)
+      .on('finish', () => resolve(uploadStream.id));
+  });
+}
+
 // Multer storage configuration for PDF files
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
@@ -269,6 +289,15 @@ router.post('/', protect, upload.single('file'), async (req, res) => {
       }
     }
 
+    let fileGridFsId = null;
+    if (req.file && isDbConnected()) {
+      fileGridFsId = await uploadDiskFileToGridFS(
+        req.file.path,
+        req.file.filename,
+        req.file.mimetype || 'application/pdf'
+      ).catch(() => null);
+    }
+
     const note = await Note.create({
       title: title || 'Untitled Study Guide',
       description: description || '',
@@ -281,6 +310,7 @@ router.post('/', protect, upload.single('file'), async (req, res) => {
       fileUrl,
       fileName,
       fileSize,
+      fileGridFsId,
       tags: parsedTags,
       pages: Number(pages) || 1,
       verified: isTeacher,
@@ -422,6 +452,18 @@ router.put('/:id', protect, upload.single('file'), async (req, res) => {
       note.fileUrl = `/uploads/notes/${req.file.filename}`;
       note.fileName = req.file.originalname;
       note.fileSize = `${(req.file.size / (1024 * 1024)).toFixed(2)} MB`;
+      const prevGridFsId = note.fileGridFsId;
+      const newGridFsId = await uploadDiskFileToGridFS(
+        req.file.path,
+        req.file.filename,
+        req.file.mimetype || 'application/pdf'
+      ).catch(() => null);
+      if (newGridFsId) {
+        note.fileGridFsId = newGridFsId;
+        if (prevGridFsId) {
+          getNoteBucket()?.delete(prevGridFsId).catch(() => {});
+        }
+      }
     }
 
     const isResubmitting =
@@ -716,6 +758,10 @@ router.delete('/:id', protect, async (req, res) => {
       }
     }
 
+    if (note.fileGridFsId) {
+      getNoteBucket()?.delete(note.fileGridFsId).catch(() => {});
+    }
+
     await Note.findByIdAndDelete(req.params.id);
 
     if (note.author) {
@@ -754,26 +800,22 @@ router.post('/:id/download', authentication, async (req, res) => {
   }
 });
 
-// Serve the exact uploaded PDF file (inline view or download attachment)
+// Serve the exact uploaded PDF file (local disk cache first, then MongoDB GridFS across laptops)
 router.get('/:id/file', async (req, res) => {
   try {
     let note = null;
     if (!isDbConnected()) {
       note = readFallbackNotes().find((n) => String(n._id) === String(req.params.id));
     } else if (mongoose.Types.ObjectId.isValid(req.params.id)) {
-      note = await Note.findById(req.params.id);
+      note = await Note.findById(req.params.id).select('fileUrl fileName fileGridFsId').lean();
     }
 
-    if (!note || !note.fileUrl || !note.fileUrl.startsWith('/uploads/notes/')) {
+    if (!note || (!note.fileGridFsId && (!note.fileUrl || !note.fileUrl.startsWith('/uploads/notes/')))) {
       return res.status(404).json({ message: 'Uploaded PDF file not found' });
     }
 
-    const safeFile = path.basename(note.fileUrl);
+    const safeFile = note.fileUrl ? path.basename(note.fileUrl) : `note-${req.params.id}.pdf`;
     const diskPath = path.join(uploadDir, safeFile);
-    if (!fs.existsSync(diskPath)) {
-      return res.status(404).json({ message: 'PDF file is missing on server disk' });
-    }
-
     const downloadName = (note.fileName || safeFile).replace(/"/g, '');
     const isDownload = req.query.download === '1' || req.query.download === 'true';
 
@@ -782,9 +824,56 @@ router.get('/:id/file', async (req, res) => {
       'Content-Disposition',
       `${isDownload ? 'attachment' : 'inline'}; filename="${downloadName}"`
     );
-    res.sendFile(diskPath);
+
+    if (fs.existsSync(diskPath)) {
+      return res.sendFile(diskPath);
+    }
+
+    const bucket = getNoteBucket();
+    if (!bucket) {
+      return res.status(404).json({ message: 'PDF file is missing on server disk' });
+    }
+
+    let gridId = note.fileGridFsId || null;
+    if (!gridId && safeFile) {
+      const files = await mongoose.connection.db
+        .collection('noteFiles.files')
+        .findOne({ filename: safeFile }, { projection: { _id: 1 } });
+      if (files?._id) gridId = files._id;
+    }
+
+    if (!gridId) {
+      return res.status(404).json({ message: 'PDF file not found in database storage' });
+    }
+
+    const downloadStream = bucket.openDownloadStream(new mongoose.Types.ObjectId(gridId));
+    const cacheTempPath = `${diskPath}.tmp-${Date.now()}`;
+    const cacheWriter = fs.createWriteStream(cacheTempPath);
+    cacheWriter.on('error', () => {});
+
+    downloadStream.on('data', (chunk) => {
+      cacheWriter.write(chunk);
+    });
+    downloadStream.on('end', () => {
+      cacheWriter.end(() => {
+        fs.rename(cacheTempPath, diskPath, () => {});
+      });
+    });
+    downloadStream.on('error', () => {
+      cacheWriter.destroy();
+      fs.unlink(cacheTempPath, () => {});
+      if (!res.headersSent) {
+        res.status(404).json({ message: 'Unable to stream PDF from database' });
+      } else {
+        res.end();
+      }
+    });
+
+    downloadStream.pipe(res);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    if (!res.headersSent) {
+      res.status(500).json({ message: err.message });
+    }
   }
 });
 
