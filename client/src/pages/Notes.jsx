@@ -2,22 +2,38 @@ import { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import Topbar from '../components/Topbar';
+import SharePostModal from '../components/SharePostModal';
 import { useAuth, API } from '../context/AuthContext';
+import { useSocket } from '../context/SocketContext';
 import axios from 'axios';
 import { getStoredNotes, saveStoredNotes, filterNotesForUser, mergeServerAndLocalNotes } from '../data/notesStore';
 import { savePdfBlob, getPdfBlob, deletePdfBlob, resolveExactPdfUrl } from '../utils/pdfStorage';
 import PdfAnnotationStudio from '../components/PdfAnnotationStudio';
 
 export default function Notes() {
-  const { user, incrementStat, addNotification } = useAuth();
+  const { user, incrementStat, awardVerifiedNoteXp, addNotification } = useAuth();
+  const { openProfileModal } = useSocket();
   const [searchParams] = useSearchParams();
+  const highlightedNoteId = searchParams.get('noteId');
   const [allNotes, setAllNotes] = useState(getStoredNotes);
   const [search, setSearch] = useState(() => searchParams.get('search') || '');
+  const [shareNoteTarget, setShareNoteTarget] = useState(null);
 
   useEffect(() => {
     const q = searchParams.get('search');
     if (q !== null) setSearch(q);
   }, [searchParams]);
+
+  useEffect(() => {
+    if (!highlightedNoteId) return;
+    setActiveCourse('all');
+    setFilterMode('all');
+    const timer = setTimeout(() => {
+      const el = document.getElementById(`note-card-${highlightedNoteId}`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [highlightedNoteId, allNotes.length]);
   const [activeCourse, setActiveCourse] = useState('all');
   const [filterMode, setFilterMode] = useState('all'); // 'all', 'verified', 'pending', 'mine'
   const [showUploadModal, setShowUploadModal] = useState(false);
@@ -97,6 +113,10 @@ export default function Notes() {
   };
 
   const handleOpenPdf = async (note) => {
+    if (Array.isArray(note?.annotations) && note.annotations.length > 0) {
+      setViewAnnotationNote(note);
+      return;
+    }
     const url = await resolveExactPdfUrl(note);
     if (url) {
       setViewPdfModal({ note, url });
@@ -276,7 +296,7 @@ export default function Notes() {
       showToast(
         isTeacher
           ? 'Vault PDF published & faculty verified!'
-          : 'PDF submitted to Teacher Verification Desk! It will appear publicly once approved (+20 XP).'
+          : 'PDF submitted to Teacher Verification Desk! You will earn +10 XP once verified by a teacher.'
       );
 
       setNewNote({ title: '', description: '', course: 'CS204', subject: '', professor: '', tags: '', pages: 12 });
@@ -363,25 +383,37 @@ export default function Notes() {
 
   // Faculty Verify from notes page
   const handleVerifyNote = (id, title) => {
+    const targetNote = allNotes.find((n) => n._id === id);
+    const shouldAwardXp = Boolean(targetNote && !targetNote.verified && !targetNote.xpAwarded);
+
     const updated = allNotes.map((n) => {
       if (n._id === id) {
-        return { ...n, verified: true, status: 'approved', reviewFeedback: '' };
+        return {
+          ...n,
+          verified: true,
+          status: 'approved',
+          reviewFeedback: '',
+          xpAwarded: Boolean(n.xpAwarded || shouldAwardXp),
+        };
       }
       return n;
     });
     setAllNotes(updated);
     saveStoredNotes(updated);
+    if (shouldAwardXp && targetNote?.author) {
+      awardVerifiedNoteXp(targetNote.author, 10);
+    }
     axios.post(`${API}/notes/${id}/verify`).catch(() => {});
     addNotification({
       type: 'note',
       title: 'Note Verified by Faculty! 🎓',
-      message: `Your study guide "${title}" has been verified and published to the public vault.`,
+      message: `Your study guide "${title}" has been verified and published to the public vault${shouldAwardXp ? ' (+10 XP awarded!)' : ''}.`,
       link: '/notes',
     });
     if (teacherAnnotateNote && teacherAnnotateNote._id === id) {
       setTeacherAnnotateNote(null);
     }
-    showToast(`✅ "${title}" verified & granted faculty seal!`);
+    showToast(`✅ "${title}" verified & granted faculty seal${shouldAwardXp ? ' (+10 XP awarded to author)' : ''}!`);
   };
 
   // Faculty Save Revision with PDF Markup
@@ -459,8 +491,8 @@ export default function Notes() {
       <Sidebar />
       <div className="main-content">
         <Topbar onSearch={(q) => setSearch(q)} />
-        <main style={{ paddingTop: '5rem', paddingLeft: '2rem', paddingRight: '2rem', paddingBottom: '3rem', minHeight: '100vh', backgroundColor: '#F3F4F6' }}>
-          <div style={{ maxWidth: 1280, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+        <main className="uv-main">
+          <div className="uv-page-inner" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
             
             {/* Page Header */}
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: '1rem' }}>
@@ -545,7 +577,7 @@ export default function Notes() {
             </div>
 
             {/* Notes Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '1.25rem' }}>
+            <div className="uv-grid-cards">
               {filtered.length === 0 ? (
                 <div className="card" style={{ gridColumn: '1 / -1', padding: '3.5rem', backgroundColor: '#FFFFFF', textAlign: 'center' }}>
                   <span className="material-symbols-outlined" style={{ fontSize: 48, color: '#9CA3AF', marginBottom: '0.5rem' }}>
@@ -561,10 +593,12 @@ export default function Notes() {
                   const isTeacher = user?.role === 'teacher';
                   const isRejected = note.status === 'rejected';
                   const isPending = !note.verified && note.status !== 'rejected';
+                  const isHighlightedNote = highlightedNoteId && String(note._id) === String(highlightedNoteId);
 
                   return (
                     <div
                       key={note._id}
+                      id={`note-card-${note._id}`}
                       className="card hover-lift anim-fade-in-up"
                       style={{
                         padding: '1.5rem',
@@ -572,7 +606,14 @@ export default function Notes() {
                         display: 'flex',
                         flexDirection: 'column',
                         justifyContent: 'space-between',
-                        border: isRejected ? '2px solid #F59E0B' : isPending ? '2px dashed #93C5FD' : '1px solid #E5E7EB',
+                        border: isHighlightedNote
+                          ? '2px solid #2563EB'
+                          : isRejected
+                          ? '2px solid #F59E0B'
+                          : isPending
+                          ? '2px dashed #93C5FD'
+                          : '1px solid #E5E7EB',
+                        boxShadow: isHighlightedNote ? '0 0 0 4px rgba(37, 99, 235, 0.14)' : undefined,
                       }}
                     >
                       <div>
@@ -684,7 +725,23 @@ export default function Notes() {
                         <div style={{ fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.75rem' }}>
                           {note.university} • {note.professor || 'Course Staff'} • {note.pages || 12} pages
                           {note.author?.name && (
-                            <span> • By <strong style={{ color: '#111827' }}>{note.author.name}</strong></span>
+                            <span>
+                              {' '}• By{' '}
+                              <button
+                                type="button"
+                                onClick={() => openProfileModal(note.author)}
+                                style={{
+                                  color: '#111827',
+                                  fontWeight: 700,
+                                  textDecoration: 'underline',
+                                  textUnderlineOffset: 2,
+                                  cursor: 'pointer',
+                                }}
+                                title="View author profile"
+                              >
+                                {note.author.name}
+                              </button>
+                            </span>
                           )}
                         </div>
 
@@ -700,39 +757,48 @@ export default function Notes() {
                       </div>
 
                       {/* Card Footer Actions */}
-                      <div style={{ borderTop: '1px solid #F3F4F6', paddingTop: '1rem', display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
-                        
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                          <div style={{ display: 'flex', gap: '0.875rem', fontSize: '0.75rem', color: '#6B7280' }}>
-                            <span style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                      <div style={{ borderTop: '1px solid #F3F4F6', paddingTop: '0.875rem', display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', fontSize: '0.75rem', color: '#6B7280', whiteSpace: 'nowrap' }}>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                               <span className="material-symbols-outlined" style={{ fontSize: 16 }}>download</span>
-                              {note.downloads?.toLocaleString() || 0}
+                              <span>{note.downloads?.toLocaleString() || 0}</span>
                             </span>
-                            <span style={{ display: 'flex', alignItems: 'center', gap: 3, color: '#D97706', fontWeight: 600 }}>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#D97706', fontWeight: 600 }}>
                               <span className="material-symbols-outlined" style={{ fontSize: 16 }}>star</span>
-                              {note.rating || 4.9} ({note.ratingCount || 120})
+                              <span>{note.rating || 4.9} ({note.ratingCount || 120})</span>
                             </span>
                           </div>
+                        </div>
 
-                          <div style={{ display: 'flex', gap: '0.375rem' }}>
-                            <button
-                              onClick={() => handleOpenPdf(note)}
-                              className="btn btn-secondary btn-press"
-                              style={{ height: 32, fontSize: '0.75rem', padding: '0 0.65rem' }}
-                              title="Open exact PDF document"
-                            >
-                              <span className="material-symbols-outlined" style={{ fontSize: 15 }}>visibility</span>
-                              Open PDF
-                            </button>
-                            <button
-                              onClick={() => handleDownload(note)}
-                              className="btn btn-primary btn-press"
-                              style={{ height: 32, fontSize: '0.75rem', padding: '0 0.75rem' }}
-                            >
-                              <span className="material-symbols-outlined" style={{ fontSize: 15 }}>download</span>
-                              Download
-                            </button>
-                          </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.5rem' }}>
+                          <button
+                            type="button"
+                            onClick={() => setShareNoteTarget(note)}
+                            className="btn btn-secondary btn-press"
+                            style={{ height: 34, fontSize: '0.75rem', padding: '0 0.5rem', justifyContent: 'center', whiteSpace: 'nowrap' }}
+                            title="Share this note via UniVibe Chat"
+                          >
+                            <span className="material-symbols-outlined" style={{ fontSize: 15, color: '#2563EB' }}>send</span>
+                            <span>Share</span>
+                          </button>
+                          <button
+                            onClick={() => handleOpenPdf(note)}
+                            className="btn btn-secondary btn-press"
+                            style={{ height: 34, fontSize: '0.75rem', padding: '0 0.5rem', justifyContent: 'center', whiteSpace: 'nowrap' }}
+                            title="Open exact PDF document"
+                          >
+                            <span className="material-symbols-outlined" style={{ fontSize: 15 }}>visibility</span>
+                            <span>Open PDF</span>
+                          </button>
+                          <button
+                            onClick={() => handleDownload(note)}
+                            className="btn btn-primary btn-press"
+                            style={{ height: 34, fontSize: '0.75rem', padding: '0 0.5rem', justifyContent: 'center', whiteSpace: 'nowrap' }}
+                          >
+                            <span className="material-symbols-outlined" style={{ fontSize: 15 }}>download</span>
+                            <span>Download</span>
+                          </button>
                         </div>
 
                         {/* Student Edit / Resubmit button if rejected or pending */}
@@ -1116,13 +1182,18 @@ export default function Notes() {
           note={viewAnnotationNote}
           onClose={() => setViewAnnotationNote(null)}
           readOnly={true}
-          onOpenResubmit={(n) => {
-            setViewAnnotationNote(null);
-            setEditNoteModal({
-              ...n,
-              tags: Array.isArray(n.tags) ? n.tags.join(', ') : n.tags,
-            });
-          }}
+          onOpenResubmit={
+            String(viewAnnotationNote.author?._id || viewAnnotationNote.author || '') === String(user?._id || '') &&
+            !viewAnnotationNote.verified
+              ? (n) => {
+                  setViewAnnotationNote(null);
+                  setEditNoteModal({
+                    ...n,
+                    tags: Array.isArray(n.tags) ? n.tags.join(', ') : n.tags,
+                  });
+                }
+              : undefined
+          }
         />
       )}
 
@@ -1194,6 +1265,16 @@ export default function Notes() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Share Study Note to Chat Modal */}
+      {shareNoteTarget && (
+        <SharePostModal
+          post={shareNoteTarget}
+          postType="note"
+          onClose={() => setShareNoteTarget(null)}
+          onShared={(person) => showToast(`Shared note with ${person.name} (@${person.username})!`)}
+        />
       )}
 
       {/* Toast */}

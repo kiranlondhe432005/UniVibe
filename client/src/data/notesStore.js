@@ -132,12 +132,16 @@ export function getStoredNotes() {
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     } catch (e) {}
   }
-  localStorage.setItem('uvNotes', JSON.stringify(defaultNotes));
+  try {
+    localStorage.setItem('uvNotes', JSON.stringify(defaultNotes));
+  } catch {}
   return defaultNotes;
 }
 
 export function saveStoredNotes(notes) {
-  localStorage.setItem('uvNotes', JSON.stringify(notes));
+  try {
+    localStorage.setItem('uvNotes', JSON.stringify(notes));
+  } catch {}
 }
 
 // Filter notes for the current user:

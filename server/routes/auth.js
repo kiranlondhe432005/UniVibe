@@ -3,6 +3,7 @@ const router = express.Router();
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const User = require('../models/User');
+const Follow = require('../models/Follow');
 const { authentication } = require('../middleware/auth');
 const {
   findFallbackByEmail,
@@ -67,11 +68,44 @@ const formatUserResponse = (user) => ({
   solvedProblems: user.solvedProblems || [],
 });
 
+const generateUniqueUsername = async (name, email) => {
+  const base = String(name || email.split('@')[0] || 'scholar')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '') || 'scholar';
+
+  if (mongoose.connection.readyState !== 1) return base;
+  const existing = await User.findOne({ username: base }).select('_id');
+  if (!existing) return base;
+  return `${base}_${Math.floor(100 + Math.random() * 900)}`;
+};
+
+const syncUserFollowCounts = async (user) => {
+  if (mongoose.connection.readyState !== 1 || !user?._id) return user;
+  const [followersEdges, followingEdges] = await Promise.all([
+    Follow.find({ followingId: user._id }).select('followerId'),
+    Follow.find({ followerId: user._id }).select('followingId'),
+  ]);
+  // Preserve legacy followerIds/followingIds if Follow collection hasn't been backfilled yet
+  if (followersEdges.length > 0 || followingEdges.length > 0) {
+    user.followerIds = followersEdges.map((e) => e.followerId);
+    user.followingIds = followingEdges.map((e) => e.followingId);
+    user.followers = followersEdges.length;
+    user.following = followingEdges.length;
+  } else {
+    user.followers = Array.isArray(user.followerIds) ? user.followerIds.length : user.followers || 0;
+    user.following = Array.isArray(user.followingIds) ? user.followingIds.length : user.following || 0;
+  }
+  return user;
+};
+
 // @route POST /api/auth/register
 router.post('/register', async (req, res) => {
   try {
     const {
       name,
+      username,
       email,
       password,
       role,
@@ -103,8 +137,14 @@ router.post('/register', async (req, res) => {
       semester ||
       (resolvedRole === 'teacher' ? designation || 'Faculty Lead' : 'Semester 3 (2nd Year)');
 
+    const resolvedUsername =
+      username && String(username).trim()
+        ? String(username).trim().toLowerCase().replace(/[^a-z0-9_]/g, '_')
+        : await generateUniqueUsername(name, cleanEmail);
+
     const userData = {
       name,
+      username: resolvedUsername,
       email: cleanEmail,
       password,
       role: resolvedRole,
@@ -186,6 +226,7 @@ router.post('/login', async (req, res) => {
       if (effectiveStreak !== user.streak) {
         user.streak = effectiveStreak;
       }
+      await syncUserFollowCounts(user);
       await user.save();
     } else {
       user = findFallbackByEmail(cleanEmail);
@@ -206,12 +247,16 @@ router.post('/login', async (req, res) => {
 
 // @route GET /api/auth/me
 router.get('/me', authentication, async (req, res) => {
-  res.json(formatUserResponse(req.user));
+  const userObj = req.user.toObject ? req.user.toObject() : { ...req.user };
+  await syncUserFollowCounts(userObj);
+  res.json(formatUserResponse(userObj));
 });
 
 // @route GET /api/auth/verify
 router.get('/verify', authentication, async (req, res) => {
-  res.json({ valid: true, user: formatUserResponse(req.user) });
+  const userObj = req.user.toObject ? req.user.toObject() : { ...req.user };
+  await syncUserFollowCounts(userObj);
+  res.json({ valid: true, user: formatUserResponse(userObj) });
 });
 
 module.exports = router;

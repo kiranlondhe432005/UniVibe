@@ -2,52 +2,98 @@ const express = require('express');
 const router = express.Router();
 const mongoose = require('mongoose');
 const User = require('../models/User');
+const Follow = require('../models/Follow');
 const Note = require('../models/Note');
 const Notification = require('../models/Notification');
-const { authentication } = require('../middleware/auth');
+const { authentication, protect } = require('../middleware/auth');
 const { fallbackUsers, findFallbackById } = require('../utils/fallbackUsers');
-const { computeNextStreak, getLocalDateStr } = require('../utils/streak');
+const { computeNextStreak, getEffectiveStreak, getLocalDateStr } = require('../utils/streak');
+
+const pickPublicUser = (u, isUserOnline) => {
+  const obj = u.toObject ? u.toObject() : { ...u };
+  const idStr = String(obj._id);
+  return {
+    _id: obj._id,
+    name: obj.name,
+    username: obj.username || (obj.name || 'scholar').toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+    email: obj.email,
+    role: obj.role,
+    university: obj.university || '',
+    school: obj.school || '',
+    department: obj.department || '',
+    designation: obj.designation || '',
+    year: obj.year || '',
+    classYear: obj.classYear || '',
+    bio: obj.bio || '',
+    avatar: obj.profilePicture || obj.avatar || '',
+    profilePicture: obj.profilePicture || obj.avatar || '',
+    coverImage: obj.coverImage || '',
+    github: obj.github || '',
+    linkedin: obj.linkedin || '',
+    portfolio: obj.portfolio || '',
+    xp: obj.xp || 0,
+    streak: getEffectiveStreak(obj.streak, obj.lastProblemSolvedDate),
+    problemsSolved: obj.problemsSolved || 0,
+    notesUploaded: obj.notesUploaded || 0,
+    followers: obj.followers || 0,
+    following: obj.following || 0,
+    followerIds: Array.isArray(obj.followerIds) ? obj.followerIds.map(String) : [],
+    followingIds: Array.isArray(obj.followingIds) ? obj.followingIds.map(String) : [],
+    verified: Boolean(obj.verified),
+    online: typeof isUserOnline === 'function' ? isUserOnline(idStr) : false,
+    lastSeen: obj.lastSeen || obj.lastActive || null,
+  };
+};
 
 // Leaderboard
 router.get('/leaderboard', authentication, async (req, res) => {
   try {
     if (mongoose.connection.readyState !== 1) {
       const safeUsers = fallbackUsers
-        .map(({ password, ...u }) => u)
+        .map(({ password, ...u }) => ({
+          ...u,
+          streak: getEffectiveStreak(u.streak, u.lastProblemSolvedDate),
+        }))
         .sort((a, b) => (b.xp || 0) - (a.xp || 0));
       return res.json(safeUsers);
     }
     const users = await User.find()
       .sort({ xp: -1 })
       .limit(20)
-      .select('name username university xp streak role verified department problemsSolved notesUploaded cgpa avatar profilePicture followers');
-    res.json(users);
+      .select('name username university xp streak lastProblemSolvedDate role verified department problemsSolved notesUploaded cgpa avatar profilePicture followers');
+    const normalized = users.map((u) => {
+      const obj = u.toObject();
+      obj.streak = getEffectiveStreak(obj.streak, obj.lastProblemSolvedDate);
+      return obj;
+    });
+    res.json(normalized);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 });
 
-// Search students, teachers, and notes from database
+// Search students, teachers, and notes from database (supports username search)
 router.get('/search', authentication, async (req, res) => {
   try {
-    const q = String(req.query.q || '').trim();
+    const q = String(req.query.q || '').trim().replace(/^@/, '');
     if (!q) {
       return res.json({ users: [], notes: [] });
     }
 
     const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const regex = new RegExp(escapeRegex(q), 'i');
+    const isUserOnline = req.app.get('isUserOnline');
 
     if (mongoose.connection.readyState !== 1) {
       const matchedUsers = fallbackUsers
         .filter((u) => regex.test(u.name) || regex.test(u.username || '') || regex.test(u.email) || regex.test(u.university || '') || regex.test(u.department || ''))
-        .slice(0, 10)
-        .map(({ password, ...u }) => u);
+        .slice(0, 12)
+        .map(({ password, ...u }) => pickPublicUser(u, isUserOnline));
       return res.json({ users: matchedUsers, notes: [] });
     }
 
-    const currentUserId = req.user._id;
-    const isTeacher = req.user.role === 'teacher';
+    const currentUserId = req.user?._id;
+    const isTeacher = req.user?.role === 'teacher';
 
     const noteFilter = {
       $and: [
@@ -59,29 +105,141 @@ router.get('/search', authentication, async (req, res) => {
             { tags: regex },
           ],
         },
-        ...(isTeacher ? [] : [{ $or: [{ verified: true }, { author: currentUserId }] }]),
+        ...(isTeacher ? [] : currentUserId ? [{ $or: [{ verified: true }, { author: currentUserId }] }] : [{ verified: true }]),
       ],
     };
 
     const [users, notes] = await Promise.all([
       User.find({
         $or: [
-          { name: regex },
           { username: regex },
+          { name: regex },
           { email: regex },
           { university: regex },
           { department: regex },
         ],
       })
-        .select('name username email role university school department year classYear designation bio avatar profilePicture coverImage xp streak followers following verified notesUploaded')
-        .limit(10),
+        .select('name username email role university school department year classYear designation bio avatar profilePicture coverImage xp streak lastProblemSolvedDate followers following followerIds followingIds verified notesUploaded problemsSolved lastSeen')
+        .limit(12),
       Note.find(noteFilter)
-        .populate('author', 'name university role')
+        .populate('author', 'name username university role profilePicture avatar')
         .sort({ downloads: -1, createdAt: -1 })
         .limit(10),
     ]);
 
-    res.json({ users, notes });
+    res.json({
+      users: users.map((u) => pickPublicUser(u, isUserOnline)),
+      notes,
+    });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// GET list of users the current user follows (for Following Sidebar & Share Popup)
+router.get('/following', protect, async (req, res) => {
+  try {
+    const isUserOnline = req.app.get('isUserOnline');
+    const currentId = String(req.user._id);
+
+    if (mongoose.connection.readyState !== 1) {
+      const fbUser = findFallbackById(currentId);
+      const ids = Array.isArray(fbUser?.followingIds) ? fbUser.followingIds.map(String) : [];
+      const list = fallbackUsers
+        .filter((u) => ids.includes(String(u._id)))
+        .map(({ password, ...u }) => pickPublicUser(u, isUserOnline));
+      return res.json(list);
+    }
+
+    const edges = await Follow.find({ followerId: req.user._id })
+      .sort({ createdAt: -1 })
+      .populate(
+        'followingId',
+        'name username email role university school department year designation bio avatar profilePicture followers following xp verified lastSeen'
+      );
+
+    let list = edges
+      .map((e) => e.followingId)
+      .filter(Boolean)
+      .map((u) => pickPublicUser(u, isUserOnline));
+
+    // Backfill check if Follow collection was empty but User.followingIds had legacy entries
+    if (list.length === 0 && Array.isArray(req.user.followingIds) && req.user.followingIds.length > 0) {
+      const legacyUsers = await User.find({ _id: { $in: req.user.followingIds } }).select(
+        'name username email role university school department year designation bio avatar profilePicture followers following xp verified lastSeen'
+      );
+      list = legacyUsers.map((u) => pickPublicUser(u, isUserOnline));
+    }
+
+    res.json(list);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// GET list of followers of the current user
+router.get('/followers', protect, async (req, res) => {
+  try {
+    const isUserOnline = req.app.get('isUserOnline');
+    if (mongoose.connection.readyState !== 1) {
+      const fbUser = findFallbackById(req.user._id);
+      const ids = Array.isArray(fbUser?.followerIds) ? fbUser.followerIds.map(String) : [];
+      const list = fallbackUsers
+        .filter((u) => ids.includes(String(u._id)))
+        .map(({ password, ...u }) => pickPublicUser(u, isUserOnline));
+      return res.json(list);
+    }
+
+    const edges = await Follow.find({ followingId: req.user._id })
+      .sort({ createdAt: -1 })
+      .populate(
+        'followerId',
+        'name username email role university school department year designation bio avatar profilePicture followers following xp verified lastSeen'
+      );
+
+    const list = edges
+      .map((e) => e.followerId)
+      .filter(Boolean)
+      .map((u) => pickPublicUser(u, isUserOnline));
+    res.json(list);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// GET user profile by username
+router.get('/by-username/:username', authentication, async (req, res) => {
+  try {
+    const uname = String(req.params.username || '').trim().replace(/^@/, '').toLowerCase();
+    const isUserOnline = req.app.get('isUserOnline');
+
+    if (mongoose.connection.readyState !== 1) {
+      const fb = fallbackUsers.find((u) => (u.username || '').toLowerCase() === uname);
+      if (!fb) return res.status(404).json({ message: 'User not found' });
+      const { password, ...safe } = fb;
+      const isFollowing = (req.user?.followingIds || []).map(String).includes(String(safe._id));
+      return res.json({ ...pickPublicUser(safe, isUserOnline), notes: [], isFollowing });
+    }
+
+    const user = await User.findOne({ username: new RegExp(`^${uname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }).select('-password');
+    if (!user) return res.status(404).json({ message: 'User not found' });
+
+    const [followersCount, followingCount, followEdge] = await Promise.all([
+      Follow.countDocuments({ followingId: user._id }),
+      Follow.countDocuments({ followerId: user._id }),
+      req.user?._id
+        ? Follow.findOne({ followerId: req.user._id, followingId: user._id }).select('_id')
+        : null,
+    ]);
+
+    const pub = pickPublicUser(user, isUserOnline);
+    pub.followers = followersCount;
+    pub.following = followingCount;
+
+    res.json({
+      ...pub,
+      isFollowing: Boolean(followEdge),
+    });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -118,7 +276,7 @@ router.post('/activity', authentication, async (req, res) => {
     } else if (type === 'discussion') {
       update.$inc = { discussionsCount: 1, xp: 10 };
     } else if (type === 'note') {
-      update.$inc = { notesUploaded: 1, vaultCount: 1, xp: 20 };
+      update.$inc = { notesUploaded: 1, vaultCount: 1 };
     }
 
     const user = await User.findByIdAndUpdate(req.user._id, update, { new: true }).select('-password');
@@ -128,8 +286,8 @@ router.post('/activity', authentication, async (req, res) => {
   }
 });
 
-// Follow / Unfollow another student or teacher
-router.post('/follow/:id', authentication, async (req, res) => {
+// Follow / Unfollow another student or teacher (backed by Follow relationship collection)
+router.post('/follow/:id', protect, async (req, res) => {
   try {
     const targetId = String(req.params.id);
     const currentId = String(req.user._id);
@@ -143,23 +301,28 @@ router.post('/follow/:id', authentication, async (req, res) => {
       const current = findFallbackById(currentId);
       if (!target) return res.status(404).json({ message: 'User not found' });
 
-      target.followerIds = target.followerIds || [];
-      const alreadyFollowing = target.followerIds.includes(currentId);
+      target.followerIds = Array.isArray(target.followerIds) ? target.followerIds.map(String) : [];
+      if (current) {
+        current.followingIds = Array.isArray(current.followingIds) ? current.followingIds.map(String) : [];
+      }
+
+      const alreadyFollowing =
+        target.followerIds.includes(currentId) ||
+        (current ? current.followingIds.includes(targetId) : false);
 
       if (alreadyFollowing) {
         target.followerIds = target.followerIds.filter((id) => id !== currentId);
-        target.followers = Math.max(0, (target.followers || 1) - 1);
+        target.followers = target.followerIds.length;
         if (current) {
-          current.followingIds = (current.followingIds || []).filter((id) => id !== targetId);
-          current.following = Math.max(0, (current.following || 1) - 1);
+          current.followingIds = current.followingIds.filter((id) => id !== targetId);
+          current.following = current.followingIds.length;
         }
       } else {
-        target.followerIds.push(currentId);
-        target.followers = (target.followers || 0) + 1;
+        if (!target.followerIds.includes(currentId)) target.followerIds.push(currentId);
+        target.followers = target.followerIds.length;
         if (current) {
-          current.followingIds = current.followingIds || [];
           if (!current.followingIds.includes(targetId)) current.followingIds.push(targetId);
-          current.following = (current.following || 0) + 1;
+          current.following = current.followingIds.length;
         }
       }
 
@@ -169,7 +332,12 @@ router.post('/follow/:id', authentication, async (req, res) => {
         followers: target.followers,
         currentUserFollowing: current ? current.following : 0,
         followingIds: current ? current.followingIds : [],
+        followerIds: target.followerIds,
       });
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(targetId)) {
+      return res.status(400).json({ message: 'Invalid user ID.' });
     }
 
     const [targetUser, currentUser] = await Promise.all([
@@ -181,80 +349,132 @@ router.post('/follow/:id', authentication, async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    const existingFollowerIds = (targetUser.followerIds || []).map(String);
-    const existingFollowingIds = (currentUser.followingIds || []).map(String);
-    const alreadyFollowing =
-      existingFollowerIds.includes(currentId) || existingFollowingIds.includes(targetId);
+    const existingEdge = await Follow.findOne({
+      followerId: currentUser._id,
+      followingId: targetUser._id,
+    });
+
+    const isLegacyFollowing =
+      (targetUser.followerIds || []).some((id) => String(id) === currentId) ||
+      (currentUser.followingIds || []).some((id) => String(id) === targetId);
+
+    const alreadyFollowing = Boolean(existingEdge) || isLegacyFollowing;
+
+    let createdNotification = null;
 
     if (alreadyFollowing) {
-      targetUser.followerIds = (targetUser.followerIds || []).filter((id) => String(id) !== currentId);
-      targetUser.followers = Math.max(0, (targetUser.followers || 1) - 1);
-      currentUser.followingIds = (currentUser.followingIds || []).filter((id) => String(id) !== targetId);
-      currentUser.following = Math.max(0, (currentUser.following || 1) - 1);
+      // Unfollow: remove Follow relationship and update arrays
+      await Follow.deleteOne({
+        followerId: currentUser._id,
+        followingId: targetUser._id,
+      });
+      await Promise.all([
+        User.findByIdAndUpdate(targetUser._id, { $pull: { followerIds: currentUser._id } }),
+        User.findByIdAndUpdate(currentUser._id, { $pull: { followingIds: targetUser._id } }),
+      ]);
     } else {
-      targetUser.followerIds = [...(targetUser.followerIds || []), currentUser._id];
-      targetUser.followers = (targetUser.followers || 0) + 1;
-      currentUser.followingIds = [...(currentUser.followingIds || []), targetUser._id];
-      currentUser.following = (currentUser.following || 0) + 1;
+      // Follow: create Follow relationship (unique index prevents duplicates)
+      try {
+        await Follow.create({
+          followerId: currentUser._id,
+          followingId: targetUser._id,
+        });
+      } catch (dupErr) {
+        if (dupErr?.code !== 11000) throw dupErr;
+      }
 
-      await Notification.create({
+      await Promise.all([
+        User.findByIdAndUpdate(targetUser._id, { $addToSet: { followerIds: currentUser._id } }),
+        User.findByIdAndUpdate(currentUser._id, { $addToSet: { followingIds: targetUser._id } }),
+      ]);
+
+      createdNotification = await Notification.create({
         user: targetUser._id,
-        title: 'New Campus Follower 👥',
-        message: `${currentUser.name} (${currentUser.role === 'teacher' ? 'Faculty' : 'Student'}) started following you!`,
-        type: 'system',
+        sender: currentUser._id,
+        senderName: currentUser.name,
+        senderUsername: currentUser.username || (currentUser.name || 'scholar').toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+        senderAvatar: currentUser.profilePicture || currentUser.avatar || '',
+        title: 'New Follower',
+        message: `${currentUser.name} (@${currentUser.username || 'scholar'}) started following you!`,
+        type: 'follow',
         link: `/profile/${currentUser._id}`,
-      }).catch(() => {});
+      }).catch(() => null);
     }
 
-    await Promise.all([targetUser.save(), currentUser.save()]);
+    // Recompute exact counts directly from Follow relationships in DB
+    const [
+      targetFollowerEdges,
+      targetFollowingCount,
+      currentFollowerCount,
+      currentFollowingEdges,
+    ] = await Promise.all([
+      Follow.find({ followingId: targetUser._id }).select('followerId'),
+      Follow.countDocuments({ followerId: targetUser._id }),
+      Follow.countDocuments({ followingId: currentUser._id }),
+      Follow.find({ followerId: currentUser._id }).select('followingId'),
+    ]);
+
+    const targetFollowersCount = targetFollowerEdges.length;
+    const currentFollowingCount = currentFollowingEdges.length;
+    const targetFollowerIds = targetFollowerEdges.map((e) => e.followerId);
+    const currentFollowingIds = currentFollowingEdges.map((e) => e.followingId);
+
+    await Promise.all([
+      User.findByIdAndUpdate(targetUser._id, {
+        $set: {
+          followers: targetFollowersCount,
+          following: targetFollowingCount,
+          followerIds: targetFollowerIds,
+        },
+      }),
+      User.findByIdAndUpdate(currentUser._id, {
+        $set: {
+          followers: currentFollowerCount,
+          following: currentFollowingCount,
+          followingIds: currentFollowingIds,
+        },
+      }),
+    ]);
+
+    // Real-time Socket.IO events for live UI & notification updates
+    const io = req.app.get('io');
+    if (io) {
+      if (createdNotification) {
+        io.to(`user:${targetId}`).emit('notification:new', {
+          ...createdNotification.toObject(),
+          sender: {
+            _id: currentUser._id,
+            name: currentUser.name,
+            username: currentUser.username,
+            profilePicture: currentUser.profilePicture || currentUser.avatar || '',
+            avatar: currentUser.profilePicture || currentUser.avatar || '',
+            role: currentUser.role,
+          },
+        });
+      }
+      io.to(`user:${targetId}`).emit('follow:updated', {
+        userId: targetId,
+        followers: targetFollowersCount,
+        following: targetFollowingCount,
+        followerIds: targetFollowerIds.map(String),
+      });
+      io.to(`user:${currentId}`).emit('follow:updated', {
+        userId: currentId,
+        followers: currentFollowerCount,
+        following: currentFollowingCount,
+        followingIds: currentFollowingIds.map(String),
+      });
+    }
 
     res.json({
       success: true,
       following: !alreadyFollowing,
-      followers: targetUser.followers,
-      currentUserFollowing: currentUser.following,
-      followingIds: (currentUser.followingIds || []).map(String),
-    });
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
-
-// Get user profile by ID (Read-only peer profile view)
-router.get('/:id', authentication, async (req, res) => {
-  try {
-    const targetId = String(req.params.id);
-
-    if (mongoose.connection.readyState !== 1) {
-      const fb = findFallbackById(targetId);
-      if (!fb) return res.status(404).json({ message: 'User not found' });
-      const { password, ...safe } = fb;
-      const isFollowing = (req.user.followingIds || []).map(String).includes(targetId);
-      return res.json({ ...safe, notes: [], isFollowing });
-    }
-
-    const user = await User.findById(targetId).select('-password');
-    if (!user) return res.status(404).json({ message: 'User not found' });
-
-    const isOwn = String(req.user._id) === targetId;
-    const notes = await Note.find({
-      author: user._id,
-      ...(isOwn ? {} : { verified: true }),
-    })
-      .populate('author', 'name university role')
-      .sort({ createdAt: -1 })
-      .limit(20);
-
-    const isFollowing =
-      (req.user.followingIds || []).map(String).includes(targetId) ||
-      (user.followerIds || []).map(String).includes(String(req.user._id));
-
-    res.json({
-      ...user.toObject(),
-      followerIds: (user.followerIds || []).map(String),
-      followingIds: (user.followingIds || []).map(String),
-      notes,
-      isFollowing,
+      followers: targetFollowersCount,
+      targetFollowing: targetFollowingCount,
+      currentUserFollowing: currentFollowingCount,
+      currentUserFollowers: currentFollowerCount,
+      followingIds: currentFollowingIds.map(String),
+      followerIds: targetFollowerIds.map(String),
     });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -285,7 +505,7 @@ router.put('/profile', authentication, async (req, res) => {
 
     const updates = {};
     if (name !== undefined) updates.name = name;
-    if (username !== undefined) updates.username = username;
+    if (username !== undefined) updates.username = String(username).trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
     if (bio !== undefined) updates.bio = bio;
     if (university !== undefined) updates.university = university;
     if (school !== undefined) updates.school = school;
@@ -325,6 +545,72 @@ router.put('/profile', authentication, async (req, res) => {
     ).select('-password');
 
     res.json(user);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// Get user profile by ID (Read-only peer profile view / popup data)
+router.get('/:id', authentication, async (req, res) => {
+  try {
+    const targetId = String(req.params.id);
+    const isUserOnline = req.app.get('isUserOnline');
+
+    if (mongoose.connection.readyState !== 1) {
+      const fb = findFallbackById(targetId);
+      if (!fb) return res.status(404).json({ message: 'User not found' });
+      const { password, ...safe } = fb;
+      const pub = pickPublicUser(safe, isUserOnline);
+      const isFollowing = (req.user?.followingIds || []).map(String).includes(targetId);
+      return res.json({ ...pub, notes: [], isFollowing });
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(targetId)) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const user = await User.findById(targetId).select('-password');
+    if (!user) return res.status(404).json({ message: 'User not found' });
+
+    const isOwn = req.user?._id && String(req.user._id) === targetId;
+
+    const [notes, followerEdges, followingEdges, followEdge, followsYouEdge] = await Promise.all([
+      Note.find({
+        author: user._id,
+        ...(isOwn ? {} : { verified: true }),
+      })
+        .populate('author', 'name username university role profilePicture avatar')
+        .sort({ createdAt: -1 })
+        .limit(20),
+      Follow.find({ followingId: user._id }).select('followerId'),
+      Follow.find({ followerId: user._id }).select('followingId'),
+      req.user?._id
+        ? Follow.findOne({ followerId: req.user._id, followingId: user._id }).select('_id')
+        : null,
+      req.user?._id
+        ? Follow.findOne({ followerId: user._id, followingId: req.user._id }).select('_id')
+        : null,
+    ]);
+
+    const followersCount = followerEdges.length;
+    const followingCount = followingEdges.length;
+    const isFollowing =
+      Boolean(followEdge) ||
+      (req.user?.followingIds || []).map(String).includes(targetId) ||
+      (user.followerIds || []).map(String).includes(String(req.user?._id));
+
+    const userObj = pickPublicUser(user, isUserOnline);
+    userObj.followers = followersCount;
+    userObj.following = followingCount;
+    userObj.followerIds = followerEdges.map((e) => String(e.followerId));
+    userObj.followingIds = followingEdges.map((e) => String(e.followingId));
+
+    res.json({
+      ...userObj,
+      notes,
+      isFollowing,
+      followsYou: Boolean(followsYouEdge),
+    });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

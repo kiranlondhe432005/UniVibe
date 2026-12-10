@@ -39,6 +39,7 @@ const userSchema = new mongoose.Schema({
   streak: { type: Number, default: 0 },
   lastProblemSolvedDate: { type: String, default: '' },
   lastActive: { type: Date, default: Date.now },
+  lastSeen: { type: Date, default: Date.now },
   notesUploaded: { type: Number, default: 0 },
   vaultCount: { type: Number, default: 0 },
   feedCount: { type: Number, default: 0 },

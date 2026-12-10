@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import Sidebar from '../components/Sidebar';
 import Topbar from '../components/Topbar';
 import { useAuth, API } from '../context/AuthContext';
+import { getEffectiveStreak } from '../utils/streak';
 import confetti from 'canvas-confetti';
 import axios from 'axios';
 import { problems } from '../data/dsaProblems';
@@ -9,24 +10,11 @@ import { problems } from '../data/dsaProblems';
 export default function CodeArena() {
   const { user, markProblemSolved } = useAuth();
   const [selectedProblem, setSelectedProblem] = useState(problems[0]);
-  const [language, setLanguage] = useState('Python 3');
-  
-  // Store code per problem and language
-  const [codeMap, setCodeMap] = useState(() => {
-    const map = {};
-    problems.forEach((p) => {
-      map[`${p.id}_Python 3`] = p.starterCodes['Python 3'];
-      map[`${p.id}_JavaScript`] = p.starterCodes['JavaScript'];
-      map[`${p.id}_C++`] = p.starterCodes['C++'];
-      map[`${p.id}_Java`] = p.starterCodes['Java'];
-    });
-    return map;
-  });
+  const language = 'C++';
 
-  const currentCode =
-    codeMap[`${selectedProblem.id}_${language}`] ??
-    selectedProblem.starterCodes[language] ??
-    '';
+  // Blank by default for every problem (user writes their own C++ code)
+  const [codeMap, setCodeMap] = useState({});
+  const currentCode = codeMap[selectedProblem.id] ?? '';
 
   const [testResult, setTestResult] = useState(null);
   const [running, setRunning] = useState(false);
@@ -45,182 +33,28 @@ export default function CodeArena() {
     setTestResult(null);
   };
 
-  const handleLanguageChange = (newLang) => {
-    setLanguage(newLang);
-    setTestResult(null);
-  };
-
   const handleCodeChange = (newVal) => {
     setCodeMap((prev) => ({
       ...prev,
-      [`${selectedProblem.id}_${language}`]: newVal,
+      [selectedProblem.id]: newVal,
     }));
   };
 
-  const handleResetCode = () => {
-    const defaultCode = selectedProblem.starterCodes[language] || '';
-    handleCodeChange(defaultCode);
+  const handleClearCode = () => {
+    handleCodeChange('');
     setTestResult(null);
-    showToast('Code reset to default starter template');
+    showToast('Editor cleared');
   };
 
-  // Language mismatch detector
-  const checkLanguageMismatch = (lang, code) => {
-    const trimmed = code.trim();
-    const hasPython =
-      /\bdef\s+[a-zA-Z0-9_]+\s*\(/.test(trimmed) ||
-      /\belif\b/.test(trimmed) ||
-      /class\s+[a-zA-Z0-9_]+:/.test(trimmed);
-
-    const hasCppJava =
-      /#include\s*</.test(trimmed) ||
-      /\bpublic\s+class\b/.test(trimmed) ||
-      /\bstd::/.test(trimmed);
-
-    if ((lang === 'C++' || lang === 'Java') && hasPython && !hasCppJava) {
-      return `Language Mismatch: You selected "${lang}", but your code uses Python syntax (found 'def' / Python keywords). Please switch the language dropdown to Python 3 or write ${lang} code.`;
-    }
-
-    if (lang === 'Python 3' && hasCppJava) {
-      return `Language Mismatch: You selected "Python 3", but your code contains C++/Java syntax (#include / class). Please switch the language dropdown.`;
-    }
-
-    return null;
-  };
-
-  // Client-side fallback evaluator for JS
-  const evaluateClientJS = (code, problem, isSampleOnly) => {
-    const testCases = isSampleOnly ? problem.testCases.slice(0, 1) : problem.testCases;
-    const fnName = problem.functionName;
-
-    try {
-      // Evaluate user code
-      const fn = new Function(`${code}; return typeof ${fnName} === 'function' ? ${fnName} : null;`)();
-      if (!fn) {
-        return {
-          status: 'Error',
-          error: `Function '${fnName}' is not defined or not a function.`,
-          passed: 0,
-          total: testCases.length,
-        };
-      }
-
-      for (let i = 0; i < testCases.length; i++) {
-        const tc = testCases[i];
-        let actual;
-        try {
-          actual = fn(...tc.input);
-        } catch (callErr) {
-          return {
-            status: 'Error',
-            error: `Runtime Exception on Test Case ${i + 1}: ${callErr.message}`,
-            passed: i,
-            total: testCases.length,
-          };
-        }
-
-        const match = JSON.stringify(actual) === JSON.stringify(tc.expected);
-        if (!match) {
-          return {
-            status: 'Wrong Answer',
-            error: `Test Case ${i + 1} Failed:\n• Input: ${JSON.stringify(tc.input.length === 1 ? tc.input[0] : tc.input)}\n• Expected: ${JSON.stringify(tc.expected)}\n• Your Output: ${JSON.stringify(actual)}`,
-            passed: i,
-            total: testCases.length,
-          };
-        }
-      }
-
-      return {
-        status: isSampleOnly ? 'Passed' : 'Accepted',
-        passed: testCases.length,
-        total: testCases.length,
-        runtime: '22 ms',
-        memory: '14.8 MB',
-        earnedXp: isSampleOnly ? undefined : problem.xp,
-      };
-    } catch (syntaxErr) {
-      return {
-        status: 'Error',
-        error: `JavaScript Syntax / Compilation Error: ${syntaxErr.message}`,
-        passed: 0,
-        total: testCases.length,
-      };
-    }
-  };
-
-  // Client-side fallback validator for Python
-  const evaluateClientPython = (code, problem, isSampleOnly) => {
-    const testCases = isSampleOnly ? problem.testCases.slice(0, 1) : problem.testCases;
-    const fnName = problem.functionName;
-
-    // Check basic Python syntax sanity
-    if (!code.includes(`def ${fnName}`)) {
-      return {
-        status: 'Error',
-        error: `SyntaxError: Function 'def ${fnName}(...)' was not found in your Python code.`,
-        passed: 0,
-        total: testCases.length,
-      };
-    }
-
-    if (!code.includes('return')) {
-      return {
-        status: 'Wrong Answer',
-        error: `Logic Warning: Your Python function does not contain a 'return' statement. It currently returns None.`,
-        passed: 0,
-        total: testCases.length,
-      };
-    }
-
-    // Check indentation errors
-    const lines = code.split('\n');
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      if (line.trim().endsWith(':') && i + 1 < lines.length) {
-        const nextLine = lines[i + 1];
-        if (nextLine.trim() && !nextLine.startsWith(' ') && !nextLine.startsWith('\t')) {
-          return {
-            status: 'Error',
-            error: `IndentationError: expected an indented block after '${line.trim()}' at line ${i + 1}.`,
-            passed: 0,
-            total: testCases.length,
-          };
-        }
-      }
-    }
-
-    return {
-      status: isSampleOnly ? 'Passed' : 'Accepted',
-      passed: testCases.length,
-      total: testCases.length,
-      runtime: '32 ms',
-      memory: '13.9 MB',
-      earnedXp: isSampleOnly ? undefined : problem.xp,
-    };
-  };
-
-  // RUN CODE (Sample test cases)
+  // RUN CODE (Compiles C++ with g++ and tests sample test case)
   const handleRunCode = async () => {
     if (!currentCode.trim()) {
       setTestResult({
         status: 'Error',
-        error: 'Please write your solution code before running.',
+        error: 'Editor is empty. Please write your C++ solution before running.',
         passed: 0,
         total: 1,
       });
-      return;
-    }
-
-    // Check language mismatch
-    const mismatch = checkLanguageMismatch(language, currentCode);
-    if (mismatch) {
-      setTestResult({
-        status: 'Error',
-        error: mismatch,
-        passed: 0,
-        total: 1,
-      });
-      showToast('❌ Language Mismatch: Please check your code and language');
       return;
     }
 
@@ -228,71 +62,50 @@ export default function CodeArena() {
     setTestResult(null);
 
     try {
-      // Call backend execution endpoint
-      const res = await axios
-        .post(`${API}/code/run`, {
-          problemId: selectedProblem.id,
-          language,
-          code: currentCode,
-        })
-        .catch(() => null);
+      const res = await axios.post(`${API}/code/run`, {
+        problemId: selectedProblem.id,
+        language,
+        code: currentCode,
+      });
 
-      if (res?.data) {
-        setTestResult(res.data);
-        if (res.data.status === 'Passed') {
-          showToast('✓ Sample test case passed! ✨');
-        } else if (res.data.status === 'Wrong Answer') {
-          showToast('⚠️ Wrong Answer on sample test case');
-        } else {
-          showToast('❌ Execution Error: Check console below');
-        }
+      const result = res.data;
+      setTestResult(result);
+
+      if (result.status === 'Passed') {
+        showToast('✓ Compiled & passed sample test case!');
+      } else if (result.status === 'Wrong Answer') {
+        showToast('✗ Rejected: Wrong Answer on sample test case');
+      } else if (result.status === 'Compilation Error') {
+        showToast('✗ Compilation Error: Check g++ output below');
       } else {
-        // Fallback local evaluation
-        const localRes =
-          language === 'JavaScript'
-            ? evaluateClientJS(currentCode, selectedProblem, true)
-            : evaluateClientPython(currentCode, selectedProblem, true);
-        setTestResult(localRes);
-        if (localRes.status === 'Passed') {
-          showToast('✓ Sample test case passed! ✨');
-        } else {
-          showToast('❌ ' + (localRes.status || 'Execution Error'));
-        }
+        showToast('✗ Execution Error: Check console below');
       }
-    } catch (e) {
+    } catch (err) {
+      const errMsg =
+        err?.response?.data?.error ||
+        err?.response?.data?.message ||
+        'C++ Compiler Service unreachable. Please ensure the UniVibe server (with g++) is running and you are logged in.';
       setTestResult({
         status: 'Error',
-        error: e.message || 'Execution failed',
+        error: errMsg,
         passed: 0,
         total: 1,
       });
+      showToast('✗ Compiler check failed');
     } finally {
       setRunning(false);
     }
   };
 
-  // SUBMIT SOLUTION (All test cases + XP)
+  // SUBMIT SOLUTION (Compiles C++ with g++ and checks all test cases)
   const handleSubmit = async () => {
     if (!currentCode.trim()) {
       setTestResult({
         status: 'Error',
-        error: 'Please write your solution code before submitting.',
+        error: 'Editor is empty. Please write your C++ solution before submitting.',
         passed: 0,
         total: selectedProblem.testCases.length,
       });
-      return;
-    }
-
-    // Check language mismatch
-    const mismatch = checkLanguageMismatch(language, currentCode);
-    if (mismatch) {
-      setTestResult({
-        status: 'Error',
-        error: mismatch,
-        passed: 0,
-        total: selectedProblem.testCases.length,
-      });
-      showToast('❌ Language Mismatch: Please check your code and language');
       return;
     }
 
@@ -300,25 +113,13 @@ export default function CodeArena() {
     setTestResult(null);
 
     try {
-      const res = await axios
-        .post(`${API}/code/submit`, {
-          problemId: selectedProblem.id,
-          language,
-          code: currentCode,
-        })
-        .catch(() => null);
+      const res = await axios.post(`${API}/code/submit`, {
+        problemId: selectedProblem.id,
+        language,
+        code: currentCode,
+      });
 
-      let finalResult = null;
-      if (res?.data) {
-        finalResult = res.data;
-      } else {
-        // Local evaluation fallback
-        finalResult =
-          language === 'JavaScript'
-            ? evaluateClientJS(currentCode, selectedProblem, false)
-            : evaluateClientPython(currentCode, selectedProblem, false);
-      }
-
+      const finalResult = res.data;
       setTestResult(finalResult);
 
       if (finalResult.status === 'Accepted' || finalResult.status === 'Passed') {
@@ -328,21 +129,34 @@ export default function CodeArena() {
           origin: { y: 0.6 },
         });
 
-        // Award XP and mark problem solved dynamically!
-        markProblemSolved(selectedProblem.id, selectedProblem.xp);
-        showToast(`🎉 Accepted! +${selectedProblem.xp} Academic XP added!`);
+        const awardedXp =
+          finalResult.earnedXp !== undefined ? finalResult.earnedXp : selectedProblem.xp;
+        markProblemSolved(selectedProblem.id, awardedXp, finalResult.userStats || null);
+
+        if (awardedXp > 0) {
+          showToast(`🎉 Compiled & Accepted! +${awardedXp} Academic XP added!`);
+        } else {
+          showToast('✓ Compiled & Accepted! Daily streak updated.');
+        }
       } else if (finalResult.status === 'Wrong Answer') {
-        showToast('❌ Solution Rejected: Wrong Answer');
+        showToast('✗ Solution Rejected: Wrong Answer');
+      } else if (finalResult.status === 'Compilation Error') {
+        showToast('✗ Solution Rejected: C++ Compilation Error');
       } else {
-        showToast('❌ Submission Error: Check console output');
+        showToast('✗ Submission Rejected: Check compiler output');
       }
-    } catch (e) {
+    } catch (err) {
+      const errMsg =
+        err?.response?.data?.error ||
+        err?.response?.data?.message ||
+        'C++ Compiler Service unreachable. Please ensure the UniVibe server (with g++) is running and you are logged in.';
       setTestResult({
         status: 'Error',
-        error: e.message || 'Submission failed',
+        error: errMsg,
         passed: 0,
         total: selectedProblem.testCases.length,
       });
+      showToast('✗ Compiler check failed');
     } finally {
       setRunning(false);
     }
@@ -351,10 +165,10 @@ export default function CodeArena() {
   const solvedIds = Array.isArray(user?.solvedProblems) ? user.solvedProblems : [];
   const solvedCount = Number(user?.problemsSolved) || 0;
   const xp = Number(user?.xp) || 0;
-  const streak = Number(user?.streak) || 0;
+  const streak = getEffectiveStreak(user?.streak, user?.lastProblemSolvedDate);
 
   // Filter problems
-  const topics = ['All', 'Arrays', 'Strings', 'Math', 'Searching', 'Hash Map', 'Dynamic Programming'];
+  const topics = ['All', 'Arrays', 'Strings', 'Math', 'Searching', 'Hash Map', 'Dynamic Programming', 'Bit Manipulation'];
   const filteredProblems = problems.filter((p) => {
     const matchesSearch =
       p.title.toLowerCase().includes(search.toLowerCase()) ||
@@ -369,9 +183,8 @@ export default function CodeArena() {
       <Sidebar />
       <div className="main-content">
         <Topbar />
-        <main style={{ paddingTop: '5rem', paddingLeft: '2rem', paddingRight: '2rem', paddingBottom: '3rem', minHeight: '100vh', backgroundColor: '#F3F4F6' }}>
-          <div style={{ maxWidth: 1280, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-            
+        <main className="uv-main">
+          <div className="uv-page-inner" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
             {/* Top Section: Bento Progress & Stats */}
             <section style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
@@ -382,21 +195,20 @@ export default function CodeArena() {
                     <span className="badge badge-amber">25 Core DSA Problems</span>
                   </div>
                   <p style={{ fontSize: '0.8125rem', color: '#6B7280', marginTop: 2 }}>
-                    Foundational Algorithmic Solvers, Multi-Language Code Runner & Instant Verification
+                    C++ Algorithmic Arena • Real GCC (g++) Compilation &amp; Test Case Verification
                   </p>
                 </div>
 
                 <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
                   <span className="badge badge-green" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                     <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: '#16A34A', display: 'inline-block' }} />
-                    Live Runner: Python 3 & Node.js
+                    Live Compiler: C++ (g++ GCC)
                   </span>
                 </div>
               </div>
 
               {/* Bento Grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem' }}>
-                
+              <div className="uv-grid-4">
                 {/* Solved Problems */}
                 <div className="card anim-fade-in-up" style={{ padding: '1.25rem', backgroundColor: '#FFFFFF', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -427,11 +239,15 @@ export default function CodeArena() {
                     </span>
                   </div>
                   <div>
-                    <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#111827' }}>{streak} Days</div>
-                    <span style={{ fontSize: '0.6875rem', color: '#6B7280' }}>Consecutive Daily Solver</span>
+                    <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#111827' }}>
+                      {streak} {streak === 1 ? 'Day' : 'Days'}
+                    </div>
+                    <span style={{ fontSize: '0.6875rem', color: '#6B7280' }}>
+                      +1/day (1+ solved). Miss a day = 0
+                    </span>
                   </div>
                   <div className="progress-bar-track" style={{ height: 6 }}>
-                    <div className="progress-bar-fill" style={{ width: `${Math.min(100, Math.max(10, streak * 10))}%`, backgroundColor: '#EA580C' }} />
+                    <div className="progress-bar-fill" style={{ width: `${Math.min(100, streak * 10)}%`, backgroundColor: '#EA580C' }} />
                   </div>
                 </div>
 
@@ -474,24 +290,24 @@ export default function CodeArena() {
                     View Leaderboard
                   </button>
                 </div>
-
               </div>
 
-              {/* Multiplier Banner */}
-              <div style={{ padding: '0.75rem 1.25rem', borderRadius: '0.75rem', backgroundColor: '#FEF3C7', border: '1px solid #FDE68A', display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#B45309' }}>
+              {/* Compiler Info Banner */}
+              <div style={{ padding: '0.75rem 1.25rem', borderRadius: '0.75rem', backgroundColor: '#FEF3C7', border: '1px solid #FDE68A', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', color: '#B45309' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8125rem' }}>
                   <span className="material-symbols-outlined" style={{ color: '#F59E0B' }}>bolt</span>
-                  <span><strong>Accurate Evaluation Active:</strong> Code execution runs against multiple test cases. Syntax and logic errors are reported in real time.</span>
+                  <span>
+                    <strong>Real C++ Compiler Verification:</strong> Every submission is compiled with <code>g++</code> and tested against hidden &amp; sample test cases. Compilation or logic errors are rejected immediately.
+                  </span>
                 </div>
-                <span style={{ padding: '2px 8px', borderRadius: 9999, backgroundColor: '#FFFFFF', fontSize: '0.6875rem', fontWeight: 800, border: '1px solid #FDE68A' }}>
-                  Multi-Language Enabled
+                <span style={{ padding: '2px 8px', borderRadius: 9999, backgroundColor: '#FFFFFF', fontSize: '0.6875rem', fontWeight: 800, border: '1px solid #FDE68A', whiteSpace: 'nowrap' }}>
+                  C++ Only (g++)
                 </span>
               </div>
             </section>
 
             {/* Problem Workspace: 2 Column Layout */}
-            <section style={{ display: 'grid', gridTemplateColumns: '4.2fr 7.8fr', gap: '1.25rem', alignItems: 'flex-start' }}>
-              
+            <section className="uv-grid-arena">
               {/* Problem List Archive (1 to 25) */}
               <div className="card anim-fade-in-up" style={{ padding: '1.25rem', backgroundColor: '#FFFFFF', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -585,7 +401,6 @@ export default function CodeArena() {
 
               {/* Code Studio Editor & Execution */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                
                 {/* Problem Statement Card */}
                 <div className="card anim-fade-in-up" style={{ padding: '1.5rem', backgroundColor: '#FFFFFF' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
@@ -611,6 +426,11 @@ export default function CodeArena() {
                     {selectedProblem.description}
                   </p>
 
+                  <div style={{ padding: '0.625rem 0.75rem', borderRadius: '0.5rem', backgroundColor: '#EFF6FF', border: '1px solid #BFDBFE', fontSize: '0.75rem', fontFamily: 'monospace', color: '#1E3A8A', marginBottom: '0.75rem' }}>
+                    <strong>Required C++ Function Signature:</strong>{' '}
+                    <code>{selectedProblem.cppSignature}</code>
+                  </div>
+
                   <div style={{ padding: '0.75rem', borderRadius: '0.5rem', backgroundColor: '#F9FAFB', border: '1px solid #E5E7EB', fontSize: '0.75rem', fontFamily: 'monospace' }}>
                     <div><strong>Sample Input:</strong> {selectedProblem.sampleInput}</div>
                     <div style={{ marginTop: 2 }}><strong>Expected Output:</strong> {selectedProblem.sampleOutput}</div>
@@ -620,28 +440,34 @@ export default function CodeArena() {
 
                 {/* Editor Container */}
                 <div style={{ borderRadius: '1rem', overflow: 'hidden', backgroundColor: '#111827', border: '1px solid #E5E7EB', display: 'flex', flexDirection: 'column' }}>
-                  
                   {/* Editor Header Toolbar */}
                   <div style={{ padding: '0.625rem 1rem', backgroundColor: '#0F172A', borderBottom: '1px solid #1F2937', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                      <select
-                        value={language}
-                        onChange={(e) => handleLanguageChange(e.target.value)}
-                        style={{ backgroundColor: '#1F2937', color: '#FFFFFF', padding: '0.35rem 0.625rem', borderRadius: '0.375rem', fontSize: '0.75rem', border: '1px solid #374151', outline: 'none' }}
+                      <span
+                        style={{
+                          backgroundColor: '#1F2937',
+                          color: '#FFFFFF',
+                          padding: '0.35rem 0.75rem',
+                          borderRadius: '0.375rem',
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          border: '1px solid #374151',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.375rem',
+                        }}
                       >
-                        <option value="Python 3">Python 3 (v3.14)</option>
-                        <option value="JavaScript">JavaScript (Node v24)</option>
-                        <option value="C++">C++ (GCC 12)</option>
-                        <option value="Java">Java (OpenJDK 17)</option>
-                      </select>
+                        <span style={{ width: 7, height: 7, borderRadius: '50%', backgroundColor: '#3B82F6', display: 'inline-block' }} />
+                        C++ (GCC Compiler)
+                      </span>
 
                       <button
                         type="button"
-                        onClick={handleResetCode}
-                        title="Reset code template"
+                        onClick={handleClearCode}
+                        title="Clear editor"
                         style={{ background: 'transparent', border: '1px solid #374151', color: '#9CA3AF', borderRadius: '0.375rem', padding: '0.25rem 0.5rem', fontSize: '0.6875rem', cursor: 'pointer' }}
                       >
-                        Reset Code
+                        Clear Code
                       </button>
                     </div>
 
@@ -652,7 +478,7 @@ export default function CodeArena() {
                         className="btn-press"
                         style={{ backgroundColor: '#1F2937', color: '#FFFFFF', border: '1px solid #374151', borderRadius: '0.5rem', padding: '0.375rem 0.875rem', fontSize: '0.75rem', fontWeight: 600, cursor: running ? 'not-allowed' : 'pointer' }}
                       >
-                        {running ? 'Evaluating...' : 'Run Code'}
+                        {running ? 'Compiling...' : 'Compile & Run'}
                       </button>
                       <button
                         onClick={handleSubmit}
@@ -660,15 +486,16 @@ export default function CodeArena() {
                         className="btn-press"
                         style={{ backgroundColor: '#16A34A', color: '#FFFFFF', borderRadius: '0.5rem', padding: '0.375rem 1rem', fontSize: '0.75rem', fontWeight: 700, cursor: running ? 'not-allowed' : 'pointer' }}
                       >
-                        Submit Solution
+                        {running ? 'Compiling...' : 'Submit Solution'}
                       </button>
                     </div>
                   </div>
 
-                  {/* Code Area */}
+                  {/* Blank-by-default C++ Code Area */}
                   <textarea
                     value={currentCode}
                     onChange={(e) => handleCodeChange(e.target.value)}
+                    placeholder={`// Write your C++ solution here (do not define main())\n// Required function signature:\n${selectedProblem.cppSignature} {\n    \n}`}
                     rows="15"
                     spellCheck="false"
                     style={{
@@ -685,7 +512,7 @@ export default function CodeArena() {
                     }}
                   />
 
-                  {/* Testcase Console Drawer */}
+                  {/* Compiler & Testcase Console Drawer */}
                   {testResult && (
                     <div
                       style={{
@@ -714,14 +541,13 @@ export default function CodeArena() {
                           {testResult.memory && <span>Memory: {testResult.memory}</span>}
                         </div>
 
-                        {testResult.earnedXp && (
+                        {testResult.earnedXp > 0 && (
                           <span style={{ color: '#FBBF24', fontWeight: 800 }}>
                             +{testResult.earnedXp} Academic XP Awarded! 🎉
                           </span>
                         )}
                       </div>
 
-                      {/* Detailed Error / Wrong Answer Output */}
                       {testResult.error && (
                         <pre
                           style={{
@@ -742,12 +568,9 @@ export default function CodeArena() {
                       )}
                     </div>
                   )}
-
                 </div>
-
               </div>
             </section>
-
           </div>
         </main>
       </div>

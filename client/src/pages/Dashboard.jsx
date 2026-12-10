@@ -150,23 +150,23 @@ export default function Dashboard() {
       <Sidebar />
       <div className="main-content">
         <Topbar />
-        <main style={{ paddingTop: '5rem', paddingLeft: '2rem', paddingRight: '2rem', paddingBottom: '3rem', minHeight: '100vh', backgroundColor: '#F3F4F6' }}>
+        <main className="uv-main">
           {loading ? (
-            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: 300 }}>
+            <div className="uv-page-inner" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: 300 }}>
               <div className="spinner" style={{ width: 36, height: 36, borderWidth: 4 }} />
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', maxWidth: 1280, margin: '0 auto' }}>
+            <div className="uv-page-inner" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
               
               {/* Hero section */}
-              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '1.25rem' }}>
+              <div className="uv-grid-hero">
                 
                 {/* Left: Greeting + Progress */}
-                <div className="card hover-lift anim-fade-in-up" style={{ padding: '1.75rem', backgroundColor: '#FFFFFF' }}>
+                <div className="card hover-lift anim-fade-in-up" style={{ padding: '1.5rem', backgroundColor: '#FFFFFF', minWidth: 0 }}>
                   <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', backgroundColor: '#F3F4F6', padding: '0.375rem 0.875rem', borderRadius: 9999, fontSize: '0.75rem', color: '#6B7280' }}>
-                      <span style={{ width: 7, height: 7, borderRadius: '50%', backgroundColor: '#16A34A', animation: 'beaconPulse 2s infinite' }} />
-                      {user?.year || '1st Year'} • {user?.department || 'Computer Science'} • {user?.university || 'University'}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', backgroundColor: '#F3F4F6', padding: '0.375rem 0.875rem', borderRadius: 9999, fontSize: '0.75rem', color: '#6B7280', maxWidth: '100%', flexWrap: 'wrap' }}>
+                      <span style={{ width: 7, height: 7, borderRadius: '50%', backgroundColor: '#16A34A', animation: 'beaconPulse 2s infinite', flexShrink: 0 }} />
+                      <span>{user?.year || '1st Year'} • {user?.department || 'Computer Science'} • {user?.university || 'University'}</span>
                     </div>
                     <span className="badge badge-amber">
                       <span className="material-symbols-outlined" style={{ fontSize: '0.8125rem' }}>alarm</span>
@@ -203,7 +203,7 @@ export default function Dashboard() {
                   </div>
 
                   {/* Dynamic User Stats */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '0.75rem' }}>
+                  <div className="uv-grid-3">
                     {[
                       { icon: 'grade', tint: '#FEF3C7', color: '#B45309', val: `${user?.cgpa || (user?.gpa ? Number(user.gpa).toFixed(2) : '0.00')} CGPA`, lbl: 'Cumulative CGPA' },
                       { icon: 'menu_book', tint: '#DCFCE7', color: '#15803D', val: `${user?.vaultCount !== undefined ? user.vaultCount : notesCount} Vaults`, lbl: 'Vaults & Notes' },
@@ -223,8 +223,8 @@ export default function Dashboard() {
                 </div>
 
                 {/* Right: CodeArena XP */}
-                <div className="card hover-lift anim-fade-in-up delay-1" style={{ padding: '1.75rem', display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                <div className="card hover-lift anim-fade-in-up delay-1" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', backgroundColor: '#FFFFFF', minWidth: 0 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                       <span className="material-symbols-outlined" style={{ fontSize: '1.125rem' }}>terminal</span>
                       <span style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#6B7280' }}>CodeArena XP</span>
@@ -236,7 +236,7 @@ export default function Dashboard() {
 
                   {/* Daily Coding Streak */}
                   <div style={{ backgroundColor: '#F9FAFB', border: '1px solid #E5E7EB', borderRadius: '0.75rem', padding: '0.875rem', marginBottom: '1rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', fontWeight: 700, color: '#111827' }}>
                         <span style={{ fontSize: '1.125rem' }}>🔥</span> {streak} {streak === 1 ? 'Day' : 'Days'} Streak
                       </div>
@@ -254,7 +254,7 @@ export default function Dashboard() {
 
                   {/* Dynamic XP bar */}
                   <div style={{ marginBottom: '1rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.375rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.375rem' }}>
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.25rem' }}>
                         <span style={{ fontSize: '1.5rem', fontWeight: 800, color: '#111827' }}>{xp.toLocaleString()}</span>
                         <span style={{ fontSize: '0.75rem', color: '#6B7280', fontWeight: 600 }}>XP</span>
@@ -280,7 +280,7 @@ export default function Dashboard() {
               </div>
 
               {/* 2-col grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: '1.25rem' }}>
+              <div className="uv-grid-2-asym">
                 
                 {/* Discussions */}
                 <div className="anim-fade-in-up delay-2">
@@ -364,7 +364,7 @@ export default function Dashboard() {
                   </div>
                   <Link to="/notes" style={{ fontSize: '0.75rem', fontWeight: 700, color: '#111827' }}>Browse All</Link>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))', gap: '0.875rem' }}>
+                <div className="uv-grid-cards">
                   {notes.map((note) => (
                     <div key={note._id} className="card card-sm hover-lift" style={{ padding: '1rem', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', backgroundColor: '#FFFFFF' }}>
                       <div>

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import Sidebar from '../components/Sidebar';
 import Topbar from '../components/Topbar';
 import { useAuth, API } from '../context/AuthContext';
+import { useSocket } from '../context/SocketContext';
 import axios from 'axios';
 
 const defaultDiscussions = [
@@ -66,7 +67,9 @@ const defaultDiscussions = [
 
 export default function Discussions() {
   const { user, incrementStat } = useAuth();
-  const [discussions, setDiscussions] = useState(defaultDiscussions);
+  const { socket, openProfileModal } = useSocket();
+  const [discussions, setDiscussions] = useState([]);
+  const [loadingDiscussions, setLoadingDiscussions] = useState(true);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [expandedId, setExpandedId] = useState(null);
@@ -83,13 +86,70 @@ export default function Discussions() {
   });
 
   useEffect(() => {
+    let cancelled = false;
     axios
       .get(`${API}/discussions`)
       .then((r) => {
-        if (r.data?.length) setDiscussions(r.data);
+        if (!cancelled) {
+          setDiscussions(Array.isArray(r.data) ? r.data : []);
+        }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) {
+          setDiscussions(defaultDiscussions);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingDiscussions(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  // Real-time Socket.IO sync for live replies, new discussions & upvotes
+  useEffect(() => {
+    if (!socket) return;
+
+    const handleLiveReply = ({ discussionId, reply } = {}) => {
+      if (!discussionId || !reply) return;
+      setDiscussions((prev) =>
+        prev.map((d) => {
+          if (String(d._id) !== String(discussionId)) return d;
+          const existingReplies = Array.isArray(d.replies) ? d.replies : [];
+          if (reply._id && existingReplies.some((r) => String(r._id) === String(reply._id))) {
+            return d;
+          }
+          return { ...d, replies: [...existingReplies, reply] };
+        })
+      );
+    };
+
+    const handleLiveCreated = (createdDisc) => {
+      if (!createdDisc?._id) return;
+      setDiscussions((prev) => {
+        if (prev.some((d) => String(d._id) === String(createdDisc._id))) return prev;
+        return [createdDisc, ...prev];
+      });
+    };
+
+    const handleLiveUpvoted = ({ discussionId, upvotes } = {}) => {
+      if (!discussionId || !Array.isArray(upvotes)) return;
+      setDiscussions((prev) =>
+        prev.map((d) => (String(d._id) === String(discussionId) ? { ...d, upvotes } : d))
+      );
+    };
+
+    socket.on('discussion:reply', handleLiveReply);
+    socket.on('discussion:created', handleLiveCreated);
+    socket.on('discussion:upvoted', handleLiveUpvoted);
+
+    return () => {
+      socket.off('discussion:reply', handleLiveReply);
+      socket.off('discussion:created', handleLiveCreated);
+      socket.off('discussion:upvoted', handleLiveUpvoted);
+    };
+  }, [socket]);
 
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -116,25 +176,44 @@ export default function Discussions() {
   };
 
   const handleSendReply = async (discId) => {
-    const text = replyText[discId];
-    if (!text || !text.trim()) return;
+    const raw = replyText[discId];
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return;
 
+    setReplyText((prev) => ({ ...prev, [discId]: '' }));
+
+    let savedReply = null;
     try {
-      await axios.post(`${API}/discussions/${discId}/reply`, { text }).catch(() => {});
-    } catch (e) {}
+      const res = await axios.post(`${API}/discussions/${discId}/reply`, { text: trimmed });
+      savedReply = res?.data;
+    } catch {}
+
+    const replyToInsert = savedReply || {
+      _id: 'temp-' + Date.now(),
+      author: {
+        _id: user?._id,
+        name: user?.name || user?.username || 'Campus Member',
+        username: user?.username,
+        profilePicture: user?.profilePicture,
+        role: user?.role,
+      },
+      text: trimmed,
+      createdAt: new Date().toISOString(),
+    };
 
     setDiscussions((prev) =>
       prev.map((d) => {
-        if (d._id === discId) {
-          return {
-            ...d,
-            replies: [...(d.replies || []), { author: { name: user?.name || 'You' }, text }],
-          };
+        if (String(d._id) !== String(discId)) return d;
+        const existingReplies = Array.isArray(d.replies) ? d.replies : [];
+        if (replyToInsert._id && existingReplies.some((r) => String(r._id) === String(replyToInsert._id))) {
+          return d;
         }
-        return d;
+        return {
+          ...d,
+          replies: [...existingReplies, replyToInsert],
+        };
       })
     );
-    setReplyText({ ...replyText, [discId]: '' });
     showToast('💬 Reply posted to discussion!');
   };
 
@@ -154,7 +233,9 @@ export default function Discussions() {
         replies: [],
         createdAt: new Date(),
       };
-      setDiscussions([added, ...discussions]);
+      setDiscussions((prev) =>
+        prev.some((d) => String(d._id) === String(added._id)) ? prev : [added, ...prev]
+      );
       incrementStat('discussionsCount', 1);
       incrementStat('xp', 10);
       setShowNewModal(false);
@@ -181,8 +262,8 @@ export default function Discussions() {
       <Sidebar />
       <div className="main-content">
         <Topbar onSearch={(q) => setSearch(q)} />
-        <main style={{ paddingTop: '5rem', paddingLeft: '2rem', paddingRight: '2rem', paddingBottom: '3rem', minHeight: '100vh', backgroundColor: '#F3F4F6' }}>
-          <div style={{ maxWidth: 1280, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+        <main className="uv-main">
+          <div className="uv-page-inner" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
             
             {/* Header */}
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: '1rem' }}>
@@ -236,7 +317,20 @@ export default function Discussions() {
 
             {/* Discussion Thread Cards */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              {filtered.map((disc) => {
+              {loadingDiscussions ? (
+                <>
+                  <div className="skeleton" style={{ height: 150, borderRadius: '1rem' }} />
+                  <div className="skeleton" style={{ height: 150, borderRadius: '1rem' }} />
+                </>
+              ) : filtered.length === 0 ? (
+                <div className="card" style={{ padding: '2.5rem', backgroundColor: '#FFFFFF', textAlign: 'center' }}>
+                  <span className="material-symbols-outlined" style={{ fontSize: 42, color: '#9CA3AF', marginBottom: '0.5rem' }}>forum</span>
+                  <h3 style={{ fontSize: '1.0625rem', fontWeight: 700, color: '#111827', marginBottom: '0.25rem' }}>No discussions found</h3>
+                  <p style={{ fontSize: '0.8125rem', color: '#6B7280', marginBottom: '1rem' }}>Start a conversation with your campus peers.</p>
+                  <button type="button" onClick={() => setShowNewModal(true)} className="btn btn-primary btn-press">Start Discussion</button>
+                </div>
+              ) : (
+                filtered.map((disc) => {
                 const isExpanded = expandedId === disc._id;
                 const hasVoted = disc.upvotes.includes(user?._id || 'me');
                 return (
@@ -289,7 +383,15 @@ export default function Discussions() {
                           {disc.course && <span className="badge badge-gray">{disc.course}</span>}
                           <span className="badge badge-blue">{disc.category}</span>
                           <span style={{ fontSize: '0.75rem', color: '#6B7280' }}>
-                            by <strong>{disc.author?.name}</strong> ({disc.author?.university || 'Campus'}) • {new Date(disc.createdAt).toLocaleDateString()}
+                            by{' '}
+                            <button
+                              type="button"
+                              onClick={() => openProfileModal(disc.author)}
+                              style={{ fontWeight: 700, color: '#111827', cursor: 'pointer', textDecoration: 'underline', textUnderlineOffset: 2 }}
+                            >
+                              {disc.author?.name}
+                            </button>{' '}
+                            ({disc.author?.university || 'Campus'}) • {new Date(disc.createdAt).toLocaleDateString()}
                           </span>
                         </div>
 
@@ -326,14 +428,34 @@ export default function Discussions() {
                           <div style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px solid #F3F4F6' }}>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1rem' }}>
                               {disc.replies && disc.replies.length > 0 ? (
-                                disc.replies.map((r, i) => (
-                                  <div key={i} style={{ padding: '0.75rem', borderRadius: '0.5rem', backgroundColor: '#F9FAFB', border: '1px solid #E5E7EB' }}>
-                                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#111827', marginBottom: 2 }}>
-                                      {r.author?.name || 'Anonymous Student'}
+                                disc.replies.map((r, i) => {
+                                  const authorObj = typeof r.author === 'object' && r.author !== null ? r.author : null;
+                                  const authorName =
+                                    authorObj?.name ||
+                                    authorObj?.username ||
+                                    r.authorName ||
+                                    'Campus Member';
+                                  return (
+                                    <div key={r._id || i} style={{ padding: '0.75rem', borderRadius: '0.5rem', backgroundColor: '#F9FAFB', border: '1px solid #E5E7EB' }}>
+                                      <button
+                                        type="button"
+                                        onClick={() => authorObj && openProfileModal(authorObj)}
+                                        style={{
+                                          fontSize: '0.75rem',
+                                          fontWeight: 700,
+                                          color: '#111827',
+                                          marginBottom: 2,
+                                          cursor: authorObj ? 'pointer' : 'default',
+                                          textDecoration: authorObj ? 'underline' : 'none',
+                                          textUnderlineOffset: 2,
+                                        }}
+                                      >
+                                        {authorName}
+                                      </button>
+                                      <p style={{ fontSize: '0.8125rem', color: '#4B5563', margin: 0 }}>{r.text}</p>
                                     </div>
-                                    <p style={{ fontSize: '0.8125rem', color: '#4B5563' }}>{r.text}</p>
-                                  </div>
-                                ))
+                                  );
+                                })
                               ) : (
                                 <p style={{ fontSize: '0.75rem', color: '#9CA3AF' }}>No replies yet. Be the first to chime in!</p>
                               )}
@@ -366,7 +488,8 @@ export default function Discussions() {
                     </div>
                   </div>
                 );
-              })}
+              })
+              )}
             </div>
 
           </div>
@@ -400,7 +523,7 @@ export default function Discussions() {
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div className="uv-grid-2">
                 <div>
                   <label className="form-label">Category</label>
                   <select

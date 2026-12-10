@@ -6,6 +6,7 @@ const { createServer } = require('http');
 const { Server } = require('socket.io');
 const path = require('path');
 const fs = require('fs');
+const setupSocketServer = require('./socket/socketHandler');
 
 dotenv.config({ path: path.join(__dirname, '.env') });
 
@@ -39,13 +40,10 @@ app.use('/api/feed', require('./routes/feed'));
 app.use('/api/discussions', require('./routes/discussions'));
 app.use('/api/notifications', require('./routes/notifications'));
 app.use('/api/code', require('./routes/code'));
+app.use('/api/chat', require('./routes/chat'));
 
-// Socket.IO
-io.on('connection', (socket) => {
-  console.log('User connected:', socket.id);
-  socket.on('join_room', (userId) => socket.join(userId));
-  socket.on('disconnect', () => console.log('User disconnected:', socket.id));
-});
+// Socket.IO (authenticated chat, presence, follow notifications & WebRTC signaling)
+setupSocketServer(io, app);
 
 app.set('io', io);
 

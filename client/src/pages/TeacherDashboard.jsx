@@ -8,7 +8,7 @@ import { getStoredNotes, saveStoredNotes, getPendingAuditNotes, mergeServerAndLo
 import PdfAnnotationStudio from '../components/PdfAnnotationStudio';
 
 export default function TeacherDashboard() {
-  const { user, addNotification } = useAuth();
+  const { user, awardVerifiedNoteXp, addNotification } = useAuth();
   const [allNotes, setAllNotes] = useState(getStoredNotes);
   const [annotateNote, setAnnotateNote] = useState(null); // Active note for PDF Annotation Studio
   const [toastMessage, setToastMessage] = useState('');
@@ -52,13 +52,27 @@ export default function TeacherDashboard() {
   // Teacher Approve (Accept)
   const handleVerify = async (noteOrId, maybeTitle) => {
     const id = typeof noteOrId === 'object' ? noteOrId._id : noteOrId;
-    const title = typeof noteOrId === 'object' ? noteOrId.title : maybeTitle;
+    const targetNote = allNotes.find((n) => n._id === id) || (typeof noteOrId === 'object' ? noteOrId : null);
+    const title = targetNote?.title || maybeTitle || 'Document';
+    const shouldAwardXp = Boolean(targetNote && !targetNote.verified && !targetNote.xpAwarded);
 
     const updated = allNotes.map((item) =>
-      item._id === id ? { ...item, verified: true, status: 'approved', reviewFeedback: '' } : item
+      item._id === id
+        ? {
+            ...item,
+            verified: true,
+            status: 'approved',
+            reviewFeedback: '',
+            xpAwarded: Boolean(item.xpAwarded || shouldAwardXp),
+          }
+        : item
     );
     setAllNotes(updated);
     saveStoredNotes(updated);
+
+    if (shouldAwardXp && targetNote?.author) {
+      awardVerifiedNoteXp(targetNote.author, 10);
+    }
 
     try {
       await axios.post(`${API}/notes/${id}/verify`).catch(() => {});
@@ -67,7 +81,7 @@ export default function TeacherDashboard() {
     addNotification({
       type: 'note',
       title: 'Note Verified by Faculty! 🎓',
-      message: `Your study guide "${title}" has been audited and granted a Verified Seal by ${user?.name || 'Faculty'}. It is now published in the public vault.`,
+      message: `Your study guide "${title}" has been audited and granted a Verified Seal by ${user?.name || 'Faculty'}${shouldAwardXp ? ' (+10 XP awarded!)' : ''}. It is now published in the public vault.`,
       link: '/notes',
     });
 
@@ -75,7 +89,7 @@ export default function TeacherDashboard() {
       setAnnotateNote(null);
     }
 
-    showToast(`✅ "${title}" verified & granted faculty seal!`);
+    showToast(`✅ "${title}" verified & granted faculty seal${shouldAwardXp ? ' (+10 XP awarded to author)' : ''}!`);
   };
 
   // Teacher Save Revision with PDF Markup & Annotations
@@ -126,8 +140,8 @@ export default function TeacherDashboard() {
       <Sidebar />
       <div className="main-content">
         <Topbar />
-        <main style={{ paddingTop: '5rem', paddingLeft: '2rem', paddingRight: '2rem', paddingBottom: '3rem', minHeight: '100vh', backgroundColor: '#F3F4F6' }}>
-          <div style={{ maxWidth: 1280, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+        <main className="uv-main">
+          <div className="uv-page-inner" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
             
             {/* Header banner */}
             <div className="card anim-fade-in-up" style={{ padding: '2rem', backgroundColor: '#FFFFFF' }}>

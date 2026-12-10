@@ -2,13 +2,17 @@ import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth, API, getUsersDb } from '../context/AuthContext';
+import { useSocket } from '../context/SocketContext';
 import { getStoredNotes } from '../data/notesStore';
+import ThemeBulbModal from './ThemeBulbModal';
 
 export default function Topbar({ onSearch }) {
-  const { user, unreadNotifications, clearUnreadNotifications, followUser } = useAuth();
+  const { user, unreadNotifications, followUser, setMobileNavOpen, theme } = useAuth();
+  const { openProfileModal } = useSocket() || {};
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [showQuickMenu, setShowQuickMenu] = useState(false);
+  const [showThemeModal, setShowThemeModal] = useState(false);
   const [searchResults, setSearchResults] = useState({ users: [], notes: [] });
   const [searching, setSearching] = useState(false);
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
@@ -126,26 +130,19 @@ export default function Topbar({ onSearch }) {
     Array.isArray(user?.followingIds) && user.followingIds.map(String).includes(String(targetId));
 
   return (
-    <header
-      style={{
-        position: 'fixed',
-        top: 0,
-        left: 256,
-        right: 0,
-        height: 64,
-        backgroundColor: 'rgba(255, 255, 255, 0.95)',
-        backdropFilter: 'blur(12px)',
-        borderBottom: '1px solid #E5E7EB',
-        zIndex: 40,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        padding: '0 2rem',
-      }}
-    >
-      {/* Search Input and Quick Create */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flex: 1, maxWidth: 560 }}>
-        <div ref={searchWrapRef} style={{ position: 'relative', width: '100%' }}>
+    <header className="uv-topbar">
+      {/* Mobile Menu + Search Input and Quick Create */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', flex: 1, minWidth: 0, maxWidth: 560 }}>
+        <button
+          type="button"
+          className="uv-mobile-menu-btn"
+          onClick={() => setMobileNavOpen?.(true)}
+          aria-label="Open navigation menu"
+          title="Menu"
+        >
+          <span className="material-symbols-outlined" style={{ fontSize: 20 }}>menu</span>
+        </button>
+        <div ref={searchWrapRef} style={{ position: 'relative', flex: 1, minWidth: 0 }}>
           <form onSubmit={handleSearchSubmit} style={{ position: 'relative', width: '100%', display: 'flex', alignItems: 'center' }}>
             <span
               className="material-symbols-outlined"
@@ -253,7 +250,13 @@ export default function Topbar({ onSearch }) {
                             key={u._id}
                             onClick={() => {
                               setShowSearchDropdown(false);
-                              navigate(isSelf ? '/profile' : `/profile/${u._id}`);
+                              if (isSelf) {
+                                navigate('/profile');
+                              } else if (openProfileModal) {
+                                openProfileModal(u);
+                              } else {
+                                navigate(`/profile/${u._id}`);
+                              }
                             }}
                             style={{
                               display: 'flex',
@@ -444,7 +447,7 @@ export default function Topbar({ onSearch }) {
             <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
               add
             </span>
-            <span>New</span>
+            <span className="uv-hide-xs">New</span>
           </button>
 
           {showQuickMenu && (
@@ -547,33 +550,46 @@ export default function Topbar({ onSearch }) {
       </div>
 
       {/* Action icons & User indicator */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
-          <Link
-            to="/chat"
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <button
+            type="button"
+            onClick={() => setShowThemeModal(true)}
             style={{
-              width: 36,
+              position: 'relative',
               height: 36,
+              padding: '0 0.7rem',
               borderRadius: '0.75rem',
               backgroundColor: '#FFFFFF',
               border: '1px solid #E5E7EB',
-              color: '#6B7280',
+              color: '#111827',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
+              gap: '0.375rem',
+              fontSize: '0.8125rem',
+              fontWeight: 600,
               cursor: 'pointer',
               transition: 'all 0.15s',
             }}
-            title="Messages"
+            title={theme === 'dark' ? 'Dark Mode (Click to pull bulb cord)' : 'Light Mode (Click to pull bulb cord)'}
+            aria-label="Toggle Light and Dark Mode"
           >
-            <span className="material-symbols-outlined" style={{ fontSize: 19 }}>
-              chat_bubble
+            <span
+              className="material-symbols-outlined"
+              style={{
+                fontSize: 18,
+                color: theme === 'dark' ? '#60A5FA' : '#D97706',
+                fontVariationSettings: "'FILL' 1",
+              }}
+            >
+              {theme === 'dark' ? 'dark_mode' : 'lightbulb'}
             </span>
-          </Link>
+            <span className="uv-hide-mobile">{theme === 'dark' ? 'Dark' : 'Light'}</span>
+          </button>
 
           <Link
             to="/notifications"
-            onClick={() => clearUnreadNotifications()}
             style={{
               position: 'relative',
               width: 36,
@@ -671,8 +687,8 @@ export default function Topbar({ onSearch }) {
               title="Online"
             />
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
-            <span style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#111827', lineHeight: 1.2 }}>
+          <div className="uv-hide-mobile" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+            <span style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#111827', lineHeight: 1.2, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {user?.name || (user?.role === 'teacher' ? 'Faculty Member' : 'Campus Scholar')}
             </span>
             <span style={{ fontSize: '0.6875rem', color: user?.role === 'teacher' ? '#B45309' : '#10B981', fontWeight: 600 }}>
@@ -681,6 +697,7 @@ export default function Topbar({ onSearch }) {
           </div>
         </Link>
       </div>
+      <ThemeBulbModal isOpen={showThemeModal} onClose={() => setShowThemeModal(false)} />
     </header>
   );
 }

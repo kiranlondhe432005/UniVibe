@@ -16,13 +16,17 @@ import Chat from './pages/Chat';
 import Notifications from './pages/Notifications';
 import Profile from './pages/Profile';
 import RequireAuth from './components/RequireAuth';
+import UserProfileModal from './components/UserProfileModal';
+import CallOverlay from './components/CallOverlay';
 import { AuthProvider } from './context/AuthContext';
+import { SocketProvider } from './context/SocketContext';
 import './index.css';
 
 export default function App() {
   return (
     <AuthProvider>
-      <Routes>
+      <SocketProvider>
+        <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/choose-role" element={<ChooseRole />} />
         <Route path="/login" element={<Login />} />
@@ -47,6 +51,9 @@ export default function App() {
         {/* Catch-all */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+        <UserProfileModal />
+        <CallOverlay />
+      </SocketProvider>
     </AuthProvider>
   );
 }
