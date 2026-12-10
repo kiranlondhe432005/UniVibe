@@ -5,6 +5,7 @@ import Topbar from '../components/Topbar';
 import SharePostModal from '../components/SharePostModal';
 import { useAuth, API } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
+import { resolveBackendUrl } from '../config/api';
 import axios from 'axios';
 import { getStoredNotes, saveStoredNotes, filterNotesForUser, mergeServerAndLocalNotes } from '../data/notesStore';
 import { savePdfBlob, getPdfBlob, deletePdfBlob, resolveExactPdfUrl } from '../utils/pdfStorage';
@@ -153,9 +154,9 @@ export default function Notes() {
     // 1. Download exact PDF from backend server
     if (note.fileUrl && note.fileUrl.startsWith('/uploads')) {
       try {
-        const resp = await fetch(`http://localhost:5000/api/notes/${note._id}/file?download=1`);
+        const resp = await fetch(`${API}/notes/${note._id}/file?download=1`);
         if (!resp.ok) {
-          const directResp = await fetch(`http://localhost:5000${note.fileUrl}`);
+          const directResp = await fetch(resolveBackendUrl(note.fileUrl));
           if (directResp.ok) {
             const blob = await directResp.blob();
             triggerBlobDownload(blob, downloadName);

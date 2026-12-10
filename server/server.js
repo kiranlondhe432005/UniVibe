@@ -7,14 +7,30 @@ const { Server } = require('socket.io');
 const path = require('path');
 const fs = require('fs');
 const setupSocketServer = require('./socket/socketHandler');
+const dns = require("node:dns");
+
+dns.setServers(["8.8.8.8", "8.8.4.4"]);
 
 dotenv.config({ path: path.join(__dirname, '.env') });
+
+const allowedOrigin = (origin, callback) => {
+  if (!origin) return callback(null, true);
+  const configured = process.env.CLIENT_URL;
+  if (
+    origin === configured ||
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) ||
+    /^https?:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.)[\d.]+(:\d+)?$/i.test(origin)
+  ) {
+    return callback(null, true);
+  }
+  return callback(null, origin === configured);
+};
 
 const app = express();
 const httpServer = createServer(app);
 const io = new Server(httpServer, {
   cors: {
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    origin: allowedOrigin,
     credentials: true,
   },
 });
@@ -26,7 +42,7 @@ if (!fs.existsSync(uploadsDir)) {
 }
 
 // Middleware
-app.use(cors({ origin: process.env.CLIENT_URL || 'http://localhost:5173', credentials: true }));
+app.use(cors({ origin: allowedOrigin, credentials: true }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));

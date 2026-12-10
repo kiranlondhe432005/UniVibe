@@ -257,7 +257,7 @@ export default function CallOverlay() {
         padding: '1rem',
       }}
     >
-      <audio ref={remoteAudioRef} autoPlay playsInline />
+      {!isVideo && <audio ref={remoteAudioRef} autoPlay playsInline />}
       <div
         className="card anim-fade-in-up"
         style={{

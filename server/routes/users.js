@@ -439,8 +439,11 @@ router.post('/follow/:id', protect, async (req, res) => {
     // Real-time Socket.IO events for live UI & notification updates
     const io = req.app.get('io');
     if (io) {
+      const emitUser = typeof io.emitToUser === 'function'
+        ? io.emitToUser
+        : (uid, ev, data) => io.to(`user:${uid}`).emit(ev, data);
       if (createdNotification) {
-        io.to(`user:${targetId}`).emit('notification:new', {
+        emitUser(targetId, 'notification:new', {
           ...createdNotification.toObject(),
           sender: {
             _id: currentUser._id,
@@ -452,13 +455,13 @@ router.post('/follow/:id', protect, async (req, res) => {
           },
         });
       }
-      io.to(`user:${targetId}`).emit('follow:updated', {
+      emitUser(targetId, 'follow:updated', {
         userId: targetId,
         followers: targetFollowersCount,
         following: targetFollowingCount,
         followerIds: targetFollowerIds.map(String),
       });
-      io.to(`user:${currentId}`).emit('follow:updated', {
+      emitUser(currentId, 'follow:updated', {
         userId: currentId,
         followers: currentFollowerCount,
         following: currentFollowingCount,

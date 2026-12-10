@@ -154,10 +154,13 @@ async function createAndEmitMessage({ io, isUserOnline, senderUser, payload }) {
   }).catch(() => null);
 
   if (io) {
-    io.to(`user:${receiverId}`).emit('chat:message', populatedMsg);
-    io.to(`user:${senderId}`).emit('chat:message', populatedMsg);
+    const emitUser = typeof io.emitToUser === 'function'
+      ? io.emitToUser
+      : (uid, ev, data) => io.to(`user:${uid}`).emit(ev, data);
+    emitUser(receiverId, 'chat:message', populatedMsg);
+    emitUser(senderId, 'chat:message', populatedMsg);
     if (notifDoc) {
-      io.to(`user:${receiverId}`).emit('notification:new', {
+      emitUser(receiverId, 'notification:new', {
         ...notifDoc.toObject(),
         sender: {
           _id: senderUser._id,
@@ -234,8 +237,11 @@ async function editAndEmitMessage({ io, senderId, messageId, content }) {
   };
 
   if (io) {
-    io.to(`user:${String(msg.senderId)}`).emit('chat:message_edited', payload);
-    io.to(`user:${String(msg.receiverId)}`).emit('chat:message_edited', payload);
+    const emitUser = typeof io.emitToUser === 'function'
+      ? io.emitToUser
+      : (uid, ev, data) => io.to(`user:${uid}`).emit(ev, data);
+    emitUser(String(msg.senderId), 'chat:message_edited', payload);
+    emitUser(String(msg.receiverId), 'chat:message_edited', payload);
   }
 
   return { message: msg, payload };
@@ -289,8 +295,11 @@ async function deleteAndEmitMessage({ io, senderId, messageId }) {
   };
 
   if (io) {
-    io.to(`user:${senderStr}`).emit('chat:message_deleted', payload);
-    io.to(`user:${receiverStr}`).emit('chat:message_deleted', payload);
+    const emitUser = typeof io.emitToUser === 'function'
+      ? io.emitToUser
+      : (uid, ev, data) => io.to(`user:${uid}`).emit(ev, data);
+    emitUser(senderStr, 'chat:message_deleted', payload);
+    emitUser(receiverStr, 'chat:message_deleted', payload);
   }
 
   return payload;

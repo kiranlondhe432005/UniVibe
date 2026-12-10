@@ -2,14 +2,24 @@ import { createContext, useContext, useEffect, useRef, useState, useCallback } f
 import { io } from 'socket.io-client';
 import axios from 'axios';
 import { useAuth, API } from './AuthContext';
+import { SOCKET_URL } from '../config/api';
+import {
+  initAudioUnlock,
+  playMessageSound,
+  playNotificationSound,
+  startCallRingtone,
+  stopCallRingtone,
+} from '../utils/sound';
 
 const SocketContext = createContext(null);
 
-const SOCKET_URL = 'http://localhost:5000';
 const ICE_SERVERS = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun3.l.google.com:19302' },
+    { urls: 'stun:stun4.l.google.com:19302' },
   ],
 };
 
@@ -20,6 +30,12 @@ export function SocketProvider({ children }) {
   const [connected, setConnected] = useState(false);
   const [onlineUserIds, setOnlineUserIds] = useState(() => new Set());
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [liveNotifToasts, setLiveNotifToasts] = useState([]);
+
+  const activeChatPeerIdRef = useRef(null);
+  const setActiveChatPeerId = useCallback((peerId) => {
+    activeChatPeerIdRef.current = peerId ? String(peerId) : null;
+  }, []);
 
   // Global User Profile Popup state
   const [profilePopupTarget, setProfilePopupTarget] = useState(null);
@@ -39,14 +55,52 @@ export function SocketProvider({ children }) {
 
   const pcRef = useRef(null);
   const localStreamRef = useRef(null);
-  const pendingIceRef = useRef([]);
+  const pendingIceByCallRef = useRef(new Map());
   const callStateRef = useRef(null);
+
+  const updateCallState = useCallback((nextOrUpdater) => {
+    if (typeof nextOrUpdater === 'function') {
+      setCallState((prev) => {
+        const next = nextOrUpdater(prev);
+        callStateRef.current = next;
+        return next;
+      });
+    } else {
+      callStateRef.current = nextOrUpdater;
+      setCallState(nextOrUpdater);
+    }
+  }, []);
 
   useEffect(() => {
     callStateRef.current = callState;
   }, [callState]);
 
+  useEffect(() => {
+    initAudioUnlock();
+  }, []);
+
+  const dismissNotifToast = useCallback((toastId) => {
+    setLiveNotifToasts((prev) => prev.filter((t) => t.toastId !== toastId));
+  }, []);
+
+  const pushLiveNotifToast = useCallback((notif) => {
+    if (!notif) return;
+    const toastId = String(notif._id || notif.id || `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+    setLiveNotifToasts((prev) => {
+      if (prev.some((t) => t.toastId === toastId)) return prev;
+      return [{ ...notif, toastId }, ...prev].slice(0, 3);
+    });
+    setTimeout(() => {
+      setLiveNotifToasts((prev) => prev.filter((t) => t.toastId !== toastId));
+    }, 5000);
+  }, []);
+
   const cleanupCallResources = useCallback(() => {
+    stopCallRingtone();
+    const activeCallId = callStateRef.current?.callId;
+    if (activeCallId) {
+      pendingIceByCallRef.current.delete(activeCallId);
+    }
     if (pcRef.current) {
       try {
         pcRef.current.onicecandidate = null;
@@ -64,13 +118,12 @@ export function SocketProvider({ children }) {
       });
       localStreamRef.current = null;
     }
-    pendingIceRef.current = [];
     setLocalStream(null);
     setRemoteStream(null);
     setIsMuted(false);
     setIsCameraOff(false);
-    setCallState(null);
-  }, []);
+    updateCallState(null);
+  }, [updateCallState]);
 
   const refreshUnreadChatCount = useCallback(async () => {
     if (!token || !isAuthenticated) return;
@@ -119,9 +172,10 @@ export function SocketProvider({ children }) {
     return pc;
   }, [cleanupCallResources]);
 
-  const flushPendingIce = useCallback(async (pc) => {
-    const queued = [...pendingIceRef.current];
-    pendingIceRef.current = [];
+  const flushPendingIce = useCallback(async (pc, callId) => {
+    if (!pc || !callId) return;
+    const queued = pendingIceByCallRef.current.get(callId) || [];
+    pendingIceByCallRef.current.delete(callId);
     for (const cand of queued) {
       try {
         await pc.addIceCandidate(new RTCIceCandidate(cand));
@@ -188,7 +242,28 @@ export function SocketProvider({ children }) {
     });
 
     s.on('notification:new', (notif) => {
+      if (!notif) return;
       prependServerNotification(notif);
+
+      if (notif.type !== 'call') {
+        if (notif.type === 'message' || notif.type === 'share') {
+          playMessageSound();
+        } else {
+          playNotificationSound();
+        }
+
+        const senderId = String(notif.sender?._id || notif.sender || '');
+        const viewingThisChat =
+          typeof window !== 'undefined' &&
+          window.location.pathname === '/chat' &&
+          activeChatPeerIdRef.current &&
+          senderId &&
+          activeChatPeerIdRef.current === senderId;
+
+        if (!viewingThisChat) {
+          pushLiveNotifToast(notif);
+        }
+      }
     });
 
     s.on('follow:updated', (payload) => {
@@ -213,7 +288,8 @@ export function SocketProvider({ children }) {
         return;
       }
       setCallError('');
-      setCallState({
+      startCallRingtone();
+      updateCallState({
         callId,
         mode: 'incoming',
         callType: callType === 'video' ? 'video' : 'voice',
@@ -229,8 +305,8 @@ export function SocketProvider({ children }) {
       if (!current || current.callId !== callId || !pcRef.current) return;
       try {
         await pcRef.current.setRemoteDescription(new RTCSessionDescription(answer));
-        await flushPendingIce(pcRef.current);
-        setCallState((prev) =>
+        await flushPendingIce(pcRef.current, callId);
+        updateCallState((prev) =>
           prev ? { ...prev, mode: 'active', statusText: 'Connected', startedAt: Date.now() } : prev
         );
       } catch (err) {
@@ -254,15 +330,16 @@ export function SocketProvider({ children }) {
     });
 
     s.on('call:ice_candidate', async ({ callId, candidate } = {}) => {
-      if (!candidate) return;
+      if (!candidate || !callId) return;
       const current = callStateRef.current;
-      if (!current || current.callId !== callId) return;
-      if (pcRef.current && pcRef.current.remoteDescription) {
+      if (current && current.callId === callId && pcRef.current && pcRef.current.remoteDescription) {
         try {
           await pcRef.current.addIceCandidate(new RTCIceCandidate(candidate));
         } catch {}
       } else {
-        pendingIceRef.current.push(candidate);
+        const list = pendingIceByCallRef.current.get(callId) || [];
+        list.push(candidate);
+        pendingIceByCallRef.current.set(callId, list);
       }
     });
 
@@ -273,6 +350,7 @@ export function SocketProvider({ children }) {
     });
 
     return () => {
+      stopCallRingtone();
       s.disconnect();
       socketRef.current = null;
       setSocketInstance(null);
@@ -287,6 +365,8 @@ export function SocketProvider({ children }) {
     refreshUnreadChatCount,
     flushPendingIce,
     cleanupCallResources,
+    pushLiveNotifToast,
+    updateCallState,
   ]);
 
   // Start outgoing Voice or Video call
@@ -306,6 +386,10 @@ export function SocketProvider({ children }) {
       const isVideo = callType === 'video';
 
       try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error('Camera/Microphone requires http://localhost or HTTPS.');
+        }
+
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: true,
           video: isVideo,
@@ -313,13 +397,7 @@ export function SocketProvider({ children }) {
         localStreamRef.current = stream;
         setLocalStream(stream);
 
-        const pc = createPeerConnection(String(peerUser._id), callId);
-        stream.getTracks().forEach((track) => pc.addTrack(track, stream));
-
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-
-        setCallState({
+        updateCallState({
           callId,
           mode: 'outgoing',
           callType: isVideo ? 'video' : 'voice',
@@ -328,6 +406,12 @@ export function SocketProvider({ children }) {
           statusText: `Calling ${peerUser.name}...`,
           startedAt: null,
         });
+
+        const pc = createPeerConnection(String(peerUser._id), callId);
+        stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
 
         socketRef.current.emit(
           'call:initiate',
@@ -355,16 +439,21 @@ export function SocketProvider({ children }) {
         cleanupCallResources();
       }
     },
-    [createPeerConnection, cleanupCallResources]
+    [createPeerConnection, cleanupCallResources, updateCallState]
   );
 
   const acceptIncomingCall = useCallback(async () => {
     const current = callStateRef.current;
     if (!current || current.mode !== 'incoming' || !socketRef.current) return;
 
+    stopCallRingtone();
     setCallError('');
     const isVideo = current.callType === 'video';
     try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Camera/Microphone requires http://localhost or HTTPS.');
+      }
+
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: true,
         video: isVideo,
@@ -376,7 +465,7 @@ export function SocketProvider({ children }) {
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
 
       await pc.setRemoteDescription(new RTCSessionDescription(current.offer));
-      await flushPendingIce(pc);
+      await flushPendingIce(pc, current.callId);
 
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
@@ -387,7 +476,7 @@ export function SocketProvider({ children }) {
         answer,
       });
 
-      setCallState((prev) =>
+      updateCallState((prev) =>
         prev ? { ...prev, mode: 'active', statusText: 'Connected', startedAt: Date.now() } : prev
       );
     } catch (err) {
@@ -399,9 +488,10 @@ export function SocketProvider({ children }) {
       });
       cleanupCallResources();
     }
-  }, [createPeerConnection, flushPendingIce, cleanupCallResources]);
+  }, [createPeerConnection, flushPendingIce, cleanupCallResources, updateCallState]);
 
   const rejectIncomingCall = useCallback(() => {
+    stopCallRingtone();
     const current = callStateRef.current;
     if (!current) return;
     if (socketRef.current && current.peer?._id) {
@@ -415,6 +505,7 @@ export function SocketProvider({ children }) {
   }, [cleanupCallResources]);
 
   const endCall = useCallback(() => {
+    stopCallRingtone();
     const current = callStateRef.current;
     if (current && socketRef.current && current.peer?._id) {
       socketRef.current.emit('call:end', {
@@ -459,6 +550,9 @@ export function SocketProvider({ children }) {
         isUserOnline,
         unreadChatCount,
         refreshUnreadChatCount,
+        setActiveChatPeerId,
+        liveNotifToasts,
+        dismissNotifToast,
         profilePopupTarget,
         openProfileModal,
         closeProfileModal,

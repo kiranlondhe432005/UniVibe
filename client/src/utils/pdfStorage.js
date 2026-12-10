@@ -1,3 +1,5 @@
+import { resolveBackendUrl } from '../config/api';
+
 const DB_NAME = 'univibe_pdf_store';
 const STORE_NAME = 'pdfs';
 
@@ -76,7 +78,7 @@ export async function resolveExactPdfUrl(note) {
   if (!note) return null;
 
   if (note.fileUrl && note.fileUrl.startsWith('/uploads')) {
-    return `http://localhost:5000${note.fileUrl}`;
+    return resolveBackendUrl(note.fileUrl);
   }
 
   if (note._id) {
