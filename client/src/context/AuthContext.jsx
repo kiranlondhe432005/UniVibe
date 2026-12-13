@@ -1,8 +1,9 @@
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import axios from 'axios';
 import { DEFAULT_UNIVERSITY } from '../data/universities';
 import { getLocalDateStr, getEffectiveStreak, computeNextStreak } from '../utils/streak';
 import { API_URL } from '../config/api';
+import { clearAuthCache, parseJwtPayload, isSessionTokenValid } from '../utils/authCache';
 
 const AuthContext = createContext();
 const API = API_URL;
@@ -81,25 +82,9 @@ const toBase64Url = (obj) => {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 };
 
-const parseJwtPayload = (token) => {
-  try {
-    if (!token || typeof token !== 'string' || token === 'demo-token') return null;
-    const parts = token.split('.');
-    if (parts.length !== 3) return null;
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
-    const decoded = atob(padded);
-    return JSON.parse(decoded);
-  } catch {
-    return null;
-  }
-};
+export { parseJwtPayload };
 
-export const isTokenValid = (token) => {
-  const payload = parseJwtPayload(token);
-  if (!payload || typeof payload.exp !== 'number') return false;
-  return payload.exp * 1000 > Date.now();
-};
+export const isTokenValid = isSessionTokenValid;
 
 const createOfflineJwtToken = (userId) => {
   const iat = Math.floor(Date.now() / 1000);
@@ -313,6 +298,7 @@ export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => {
     const savedToken = localStorage.getItem('uvToken');
     if (isTokenValid(savedToken)) {
+      axios.defaults.headers.common['Authorization'] = `Bearer ${savedToken}`;
       return savedToken;
     }
     localStorage.removeItem('uvToken');
@@ -325,11 +311,15 @@ export function AuthProvider({ children }) {
     if (!isTokenValid(savedToken)) {
       return null;
     }
+    const payload = parseJwtPayload(savedToken);
     const saved = localStorage.getItem('uvUser');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
         if (parsed && parsed.email) {
+          if (payload?.id && parsed._id && String(payload.id) !== String(parsed._id)) {
+            return null;
+          }
           return {
             ...parsed,
             streak: getEffectiveStreak(parsed.streak, parsed.lastProblemSolvedDate),
@@ -340,9 +330,27 @@ export function AuthProvider({ children }) {
     return null;
   });
 
+  const userRef = useRef(user);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  const justAuthenticatedRef = useRef(false);
+
   const [authChecking, setAuthChecking] = useState(() => {
     const savedToken = localStorage.getItem('uvToken');
-    return isTokenValid(savedToken);
+    if (!isTokenValid(savedToken)) return false;
+    try {
+      const saved = localStorage.getItem('uvUser');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        const payload = parseJwtPayload(savedToken);
+        if (parsed?.email && (!payload?.id || !parsed._id || String(payload.id) === String(parsed._id))) {
+          return false; // Already have authorized cached user; verify /auth/me in background
+        }
+      }
+    } catch {}
+    return true;
   });
   const [loading] = useState(false);
 
@@ -515,6 +523,8 @@ export function AuthProvider({ children }) {
   }, []);
 
   const logout = useCallback(() => {
+    const prevUid = userRef.current?._id;
+    clearAuthCache(prevUid || null);
     setUser(null);
     setToken(null);
     localStorage.removeItem('uvToken');
@@ -539,8 +549,25 @@ export function AuthProvider({ children }) {
       return;
     }
 
+    // If user just logged in or registered right now, we already have fresh server user data
+    if (justAuthenticatedRef.current) {
+      justAuthenticatedRef.current = false;
+      setAuthChecking(false);
+      syncNotificationsFromServer();
+      return;
+    }
+
+    const currentUser = userRef.current;
+    const hasMatchingCachedUser = Boolean(
+      currentUser?.email &&
+      (!payload?.id || !currentUser._id || String(payload.id) === String(currentUser._id))
+    );
+
     let cancelled = false;
-    setAuthChecking(true);
+    if (!hasMatchingCachedUser) {
+      setAuthChecking(true);
+    }
+
     axios
       .get(`${API}/auth/me`)
       .then((r) => {
@@ -864,12 +891,16 @@ export function AuthProvider({ children }) {
         const enrichedUser = selectedUniversity
           ? { ...data.user, university: data.user.university || selectedUniversity }
           : data.user;
-        setToken(data.token);
-        setUser(enrichedUser);
+        if (userRef.current?._id && String(userRef.current._id) !== String(enrichedUser._id)) {
+          clearAuthCache(userRef.current._id);
+        }
+        justAuthenticatedRef.current = true;
+        axios.defaults.headers.common['Authorization'] = `Bearer ${data.token}`;
         safeSetStorage('uvToken', data.token);
         safeSetStorage('uvUser', JSON.stringify(enrichedUser));
         saveUserToDb(enrichedUser);
-        axios.defaults.headers.common['Authorization'] = `Bearer ${data.token}`;
+        setToken(data.token);
+        setUser(enrichedUser);
         return { user: enrichedUser, token: data.token };
       }
     } catch (err) {
@@ -895,11 +926,15 @@ export function AuthProvider({ children }) {
       ...rawSafeUser,
       streak: getEffectiveStreak(rawSafeUser.streak, rawSafeUser.lastProblemSolvedDate),
     };
-    setToken(offlineToken);
-    setUser(safeUser);
+    if (userRef.current?._id && String(userRef.current._id) !== String(safeUser._id)) {
+      clearAuthCache(userRef.current._id);
+    }
+    justAuthenticatedRef.current = true;
+    axios.defaults.headers.common['Authorization'] = `Bearer ${offlineToken}`;
     safeSetStorage('uvToken', offlineToken);
     safeSetStorage('uvUser', JSON.stringify(safeUser));
-    axios.defaults.headers.common['Authorization'] = `Bearer ${offlineToken}`;
+    setToken(offlineToken);
+    setUser(safeUser);
     return { user: safeUser, token: offlineToken };
   };
 
@@ -917,12 +952,16 @@ export function AuthProvider({ children }) {
     try {
       const { data } = await axios.post(`${API}/auth/register`, payload);
       if (data && data.user && data.token) {
-        setToken(data.token);
-        setUser(data.user);
+        if (userRef.current?._id && String(userRef.current._id) !== String(data.user._id)) {
+          clearAuthCache(userRef.current._id);
+        }
+        justAuthenticatedRef.current = true;
+        axios.defaults.headers.common['Authorization'] = `Bearer ${data.token}`;
         safeSetStorage('uvToken', data.token);
         safeSetStorage('uvUser', JSON.stringify(data.user));
         saveUserToDb(data.user);
-        axios.defaults.headers.common['Authorization'] = `Bearer ${data.token}`;
+        setToken(data.token);
+        setUser(data.user);
         return data;
       }
     } catch (err) {
@@ -983,11 +1022,15 @@ export function AuthProvider({ children }) {
     saveUserToDb(newUser);
     const { password: _pw, ...safeUser } = newUser;
     const offlineToken = createOfflineJwtToken(safeUser._id);
-    setToken(offlineToken);
-    setUser(safeUser);
+    if (userRef.current?._id && String(userRef.current._id) !== String(safeUser._id)) {
+      clearAuthCache(userRef.current._id);
+    }
+    justAuthenticatedRef.current = true;
+    axios.defaults.headers.common['Authorization'] = `Bearer ${offlineToken}`;
     safeSetStorage('uvToken', offlineToken);
     safeSetStorage('uvUser', JSON.stringify(safeUser));
-    axios.defaults.headers.common['Authorization'] = `Bearer ${offlineToken}`;
+    setToken(offlineToken);
+    setUser(safeUser);
     return { user: safeUser, token: offlineToken };
   };
 

@@ -1,4 +1,5 @@
 import { API_URL, resolveBackendUrl } from '../config/api';
+import { dedupeRequest, isSessionTokenValid } from './authCache';
 
 const DB_NAME = 'univibe_pdf_store';
 const STORE_NAME = 'pdfs';
@@ -20,36 +21,56 @@ function openDb() {
   });
 }
 
-export async function savePdfBlob(noteId, fileOrBlob) {
+export async function savePdfBlob(noteId, fileOrBlob, fileUrl = '') {
   if (!noteId || !fileOrBlob) return;
   try {
     const db = await openDb();
+    const record = {
+      blob: fileOrBlob,
+      fileUrl: fileUrl || '',
+      savedAt: Date.now(),
+    };
     await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put(fileOrBlob, String(noteId));
+      tx.objectStore(STORE_NAME).put(record, String(noteId));
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-  } catch (e) {}
+  } catch {}
 }
 
-export async function getPdfBlob(noteId) {
+export async function getPdfBlob(noteId, expectedFileUrl = null) {
   if (!noteId) return null;
   try {
     const db = await openDb();
-    return await new Promise((resolve) => {
+    const record = await new Promise((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).get(String(noteId));
       req.onsuccess = () => resolve(req.result || null);
       req.onerror = () => resolve(null);
     });
-  } catch (e) {
+    if (!record) return null;
+
+    // Backwards-compatible with legacy raw Blob entries
+    if (record instanceof Blob) {
+      return record;
+    }
+
+    if (record.blob instanceof Blob) {
+      if (expectedFileUrl && record.fileUrl && record.fileUrl !== expectedFileUrl) {
+        return null; // File was replaced on server; invalidate stale local blob
+      }
+      return record.blob;
+    }
+
+    return null;
+  } catch {
     return null;
   }
 }
 
-export async function getPdfBlobUrl(noteId) {
-  const blob = await getPdfBlob(noteId);
+export async function getPdfBlobUrl(noteId, expectedFileUrl = null) {
+  const blob = await getPdfBlob(noteId, expectedFileUrl);
   if (!blob) return null;
   return URL.createObjectURL(blob);
 }
@@ -64,36 +85,76 @@ export async function deletePdfBlob(noteId) {
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     });
-  } catch (e) {}
+  } catch {}
 }
 
 /**
- * Resolves a usable URL for opening/downloading the exact PDF uploaded for `note`.
- * Priority:
- * 1. Backend server file URL (`/uploads/notes/...` or `/api/notes/:id/file`)
- * 2. IndexedDB stored binary blob (for offline fallback across reloads/accounts)
- * 3. Direct http(s) / data URL if provided (never stale `blob:` URLs unless current)
+ * Returns the cached PDF Blob from IndexedDB if present, otherwise fetches it
+ * with the active Bearer JWT, caches it in IndexedDB on the laptop, and returns it.
+ */
+export async function fetchAndCachePdfBlob(note) {
+  if (!note?._id) return null;
+
+  let token = null;
+  try {
+    token = localStorage.getItem('uvToken');
+  } catch {}
+  if (!isSessionTokenValid(token)) {
+    return null;
+  }
+
+  // 1. Check local IndexedDB cache first (instant 0ms load, no server hit)
+  const cachedBlob = await getPdfBlob(note._id, note.fileUrl || null);
+  if (cachedBlob) {
+    return cachedBlob;
+  }
+
+  // 2. Fetch once from server with Authorization header and cache locally
+  if (note.fileUrl && note.fileUrl.startsWith('/uploads')) {
+    return dedupeRequest(`pdf:${String(note._id)}:${note.fileUrl}`, async () => {
+      const headers = { Authorization: `Bearer ${token}` };
+      let resp = await fetch(`${API_URL}/notes/${note._id}/file`, { headers }).catch(() => null);
+      if (!resp || !resp.ok) {
+        resp = await fetch(resolveBackendUrl(note.fileUrl), { headers }).catch(() => null);
+      }
+      if (!resp || !resp.ok) {
+        return null;
+      }
+      const blob = await resp.blob();
+      if (!blob || blob.size === 0) return null;
+      await savePdfBlob(note._id, blob, note.fileUrl);
+      return blob;
+    });
+  }
+
+  return null;
+}
+
+/**
+ * Resolves a usable URL for opening/rendering the exact PDF uploaded for `note`.
+ * Enforces an active authorized session before serving local cache or fetching.
  */
 export async function resolveExactPdfUrl(note) {
   if (!note) return null;
 
-  if (note._id && note.fileUrl && note.fileUrl.startsWith('/uploads')) {
-    return `${API_URL}/notes/${note._id}/file`;
+  let token = null;
+  try {
+    token = localStorage.getItem('uvToken');
+  } catch {}
+  if (!isSessionTokenValid(token)) {
+    return null;
   }
 
-  if (note.fileUrl && note.fileUrl.startsWith('/uploads')) {
-    return resolveBackendUrl(note.fileUrl);
-  }
-
-  if (note._id) {
-    const idbUrl = await getPdfBlobUrl(note._id);
-    if (idbUrl) return idbUrl;
+  const blob = await fetchAndCachePdfBlob(note);
+  if (blob) {
+    return URL.createObjectURL(blob);
   }
 
   if (
     note.fileUrl &&
     note.fileUrl !== '#' &&
-    !note.fileUrl.startsWith('blob:')
+    !note.fileUrl.startsWith('blob:') &&
+    !note.fileUrl.startsWith('/uploads')
   ) {
     return note.fileUrl;
   }

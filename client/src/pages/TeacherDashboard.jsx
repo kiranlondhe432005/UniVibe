@@ -6,26 +6,58 @@ import { useAuth, API } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import axios from 'axios';
 import { getStoredNotes, saveStoredNotes, getPendingAuditNotes } from '../data/notesStore';
+import {
+  isAuthorizedForUser,
+  isCacheFresh,
+  dedupeRequest,
+  getCachedAuditQueue,
+  setCachedAuditQueue,
+  upsertCachedNote,
+} from '../utils/authCache';
 import PdfAnnotationStudio from '../components/PdfAnnotationStudio';
 
 export default function TeacherDashboard() {
   const { user, awardVerifiedNoteXp } = useAuth();
-  const { socket } = useSocket();
-  const [pendingQueue, setPendingQueue] = useState([]);
-  const [verifiedCount, setVerifiedCount] = useState(0);
-  const [loadingQueue, setLoadingQueue] = useState(true);
+  const { socket, connected } = useSocket();
+  const initialQueue = user?._id ? getCachedAuditQueue(user._id) : null;
+  const [pendingQueue, setPendingQueue] = useState(() => initialQueue?.pendingNotes || []);
+  const [verifiedCount, setVerifiedCount] = useState(() => initialQueue?.verifiedCount || 0);
+  const [loadingQueue, setLoadingQueue] = useState(() => !initialQueue);
   const [annotateNote, setAnnotateNote] = useState(null); // Active note for PDF Annotation Studio
   const [toastMessage, setToastMessage] = useState('');
 
-  const refreshQueue = useCallback(async () => {
+  const refreshQueue = useCallback(async (force = false) => {
+    const uid = user?._id;
+    if (!uid || !isAuthorizedForUser(uid)) {
+      setLoadingQueue(false);
+      return;
+    }
+
+    const cached = getCachedAuditQueue(uid);
+    if (cached) {
+      setPendingQueue(cached.pendingNotes);
+      setVerifiedCount(cached.verifiedCount);
+      setLoadingQueue(false);
+      if (!force && isCacheFresh(uid, 'auditQueue') && connected) {
+        return;
+      }
+    }
+
     try {
-      const r = await axios.get(`${API}/notes/audit-queue`);
-      if (Array.isArray(r.data?.pendingNotes)) {
-        setPendingQueue(r.data.pendingNotes);
-        setVerifiedCount(Number(r.data.verifiedCount || 0));
+      const payload = await dedupeRequest(`${uid}:auditQueue`, async () => {
+        const r = await axios.get(`${API}/notes/audit-queue`);
+        if (Array.isArray(r.data?.pendingNotes)) {
+          return { pendingNotes: r.data.pendingNotes, verifiedCount: Number(r.data.verifiedCount || 0) };
+        }
+        return null;
+      });
+      if (payload) {
+        setPendingQueue(payload.pendingNotes);
+        setVerifiedCount(payload.verifiedCount);
+        setCachedAuditQueue(uid, payload, { markSessionSynced: true });
       }
     } catch (err) {
-      if (!err?.response) {
+      if (!err?.response && !cached) {
         const local = getStoredNotes();
         setPendingQueue(getPendingAuditNotes(local, user?._id));
         setVerifiedCount(local.filter((n) => n.verified).length);
@@ -33,14 +65,10 @@ export default function TeacherDashboard() {
     } finally {
       setLoadingQueue(false);
     }
-  }, [user?._id]);
+  }, [user?._id, connected]);
 
   useEffect(() => {
-    refreshQueue();
-    window.addEventListener('focus', refreshQueue);
-    return () => {
-      window.removeEventListener('focus', refreshQueue);
-    };
+    refreshQueue(false);
   }, [refreshQueue]);
 
   // Real-time queue updates when a student submits or updates a note assigned to this teacher
@@ -81,8 +109,28 @@ export default function TeacherDashboard() {
     const title = targetNote?.title || maybeTitle || 'Document';
     const shouldAwardXp = Boolean(targetNote && !targetNote.verified && !targetNote.xpAwarded);
 
-    setPendingQueue((prev) => prev.filter((item) => String(item._id) !== String(id)));
+    setPendingQueue((prev) => {
+      const next = prev.filter((item) => String(item._id) !== String(id));
+      if (user?._id) {
+        const cur = getCachedAuditQueue(user._id);
+        setCachedAuditQueue(
+          user._id,
+          { pendingNotes: next, verifiedCount: (cur?.verifiedCount ?? verifiedCount) + 1 },
+          { markSessionSynced: true }
+        );
+      }
+      return next;
+    });
     setVerifiedCount((c) => c + 1);
+    if (user?._id && targetNote) {
+      upsertCachedNote(user._id, {
+        ...targetNote,
+        verified: true,
+        status: 'approved',
+        reviewFeedback: '',
+        xpAwarded: true,
+      });
+    }
 
     const cached = getStoredNotes().map((item) =>
       String(item._id) === String(id)

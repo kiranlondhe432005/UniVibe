@@ -6,40 +6,68 @@ import { useAuth, API } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import axios from 'axios';
 import { getStoredNotes, saveStoredNotes, getPendingAuditNotes } from '../data/notesStore';
+import {
+  isAuthorizedForUser,
+  isCacheFresh,
+  dedupeRequest,
+  getCachedAuditQueue,
+  setCachedAuditQueue,
+  upsertCachedNote,
+} from '../utils/authCache';
 import PdfAnnotationStudio from '../components/PdfAnnotationStudio';
 
 export default function NotesVerification() {
   const { user, awardVerifiedNoteXp } = useAuth();
-  const { socket } = useSocket();
-  const [pendingNotes, setPendingNotes] = useState([]);
-  const [loadingQueue, setLoadingQueue] = useState(true);
+  const { socket, connected } = useSocket();
+  const initialQueue = user?._id ? getCachedAuditQueue(user._id) : null;
+  const [pendingNotes, setPendingNotes] = useState(() => initialQueue?.pendingNotes || []);
+  const [loadingQueue, setLoadingQueue] = useState(() => !initialQueue);
   const [selectedId, setSelectedId] = useState(null);
   const [annotateNote, setAnnotateNote] = useState(null);
   const [toastMessage, setToastMessage] = useState('');
 
-  const refreshQueue = useCallback(async () => {
+  const refreshQueue = useCallback(async (force = false) => {
+    const uid = user?._id;
+    if (!uid || !isAuthorizedForUser(uid)) {
+      setLoadingQueue(false);
+      return;
+    }
+
+    const cached = getCachedAuditQueue(uid);
+    if (cached) {
+      setPendingNotes(cached.pendingNotes);
+      setLoadingQueue(false);
+      if (!force && isCacheFresh(uid, 'auditQueue') && connected) {
+        return;
+      }
+    }
+
     try {
-      const r = await axios.get(`${API}/notes/audit-queue`);
-      if (Array.isArray(r.data?.pendingNotes)) {
-        setPendingNotes(r.data.pendingNotes);
-      } else if (Array.isArray(r.data)) {
-        setPendingNotes(r.data);
+      const payload = await dedupeRequest(`${uid}:auditQueue`, async () => {
+        const r = await axios.get(`${API}/notes/audit-queue`);
+        if (Array.isArray(r.data?.pendingNotes)) {
+          return { pendingNotes: r.data.pendingNotes, verifiedCount: Number(r.data.verifiedCount || 0) };
+        }
+        if (Array.isArray(r.data)) {
+          return { pendingNotes: r.data, verifiedCount: 0 };
+        }
+        return null;
+      });
+      if (payload) {
+        setPendingNotes(payload.pendingNotes);
+        setCachedAuditQueue(uid, payload, { markSessionSynced: true });
       }
     } catch (err) {
-      if (!err?.response) {
+      if (!err?.response && !cached) {
         setPendingNotes(getPendingAuditNotes(getStoredNotes(), user?._id));
       }
     } finally {
       setLoadingQueue(false);
     }
-  }, [user?._id]);
+  }, [user?._id, connected]);
 
   useEffect(() => {
-    refreshQueue();
-    window.addEventListener('focus', refreshQueue);
-    return () => {
-      window.removeEventListener('focus', refreshQueue);
-    };
+    refreshQueue(false);
   }, [refreshQueue]);
 
   // Real-time updates when a student sends or updates a note assigned to this teacher
@@ -81,7 +109,28 @@ export default function NotesVerification() {
     const title = note?.title || 'Document';
     const shouldAwardXp = Boolean(note && !note.verified && !note.xpAwarded);
 
-    setPendingNotes((prev) => prev.filter((item) => String(item._id) !== String(id)));
+    setPendingNotes((prev) => {
+      const next = prev.filter((item) => String(item._id) !== String(id));
+      if (user?._id) {
+        const cur = getCachedAuditQueue(user._id);
+        setCachedAuditQueue(
+          user._id,
+          { pendingNotes: next, verifiedCount: (cur?.verifiedCount || 0) + 1 },
+          { markSessionSynced: true }
+        );
+      }
+      return next;
+    });
+
+    if (user?._id && note) {
+      upsertCachedNote(user._id, {
+        ...note,
+        verified: true,
+        status: 'approved',
+        reviewFeedback: '',
+        xpAwarded: true,
+      });
+    }
 
     const cached = getStoredNotes().map((item) =>
       String(item._id) === String(id)

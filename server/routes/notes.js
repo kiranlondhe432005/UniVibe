@@ -800,18 +800,28 @@ router.post('/:id/download', authentication, async (req, res) => {
   }
 });
 
-// Serve the exact uploaded PDF file (local disk cache first, then MongoDB GridFS across laptops)
-router.get('/:id/file', async (req, res) => {
+// Serve the exact uploaded PDF file (authorized; local disk cache first, then MongoDB GridFS)
+router.get('/:id/file', authentication, async (req, res) => {
   try {
     let note = null;
     if (!isDbConnected()) {
       note = readFallbackNotes().find((n) => String(n._id) === String(req.params.id));
     } else if (mongoose.Types.ObjectId.isValid(req.params.id)) {
-      note = await Note.findById(req.params.id).select('fileUrl fileName fileGridFsId').lean();
+      note = await Note.findById(req.params.id)
+        .select('fileUrl fileName fileGridFsId verified author assignedTeacher')
+        .lean();
     }
 
     if (!note || (!note.fileGridFsId && (!note.fileUrl || !note.fileUrl.startsWith('/uploads/notes/')))) {
       return res.status(404).json({ message: 'Uploaded PDF file not found' });
+    }
+
+    const uid = String(req.user?._id || '');
+    const isTeacher = req.user?.role === 'teacher';
+    const isAuthor = uid && String(note.author?._id || note.author || '') === uid;
+    const isAssignedTeacher = uid && String(note.assignedTeacher?._id || note.assignedTeacher || '') === uid;
+    if (!note.verified && !isTeacher && !isAuthor && !isAssignedTeacher) {
+      return res.status(403).json({ message: 'Not authorized to access this study guide' });
     }
 
     const safeFile = note.fileUrl ? path.basename(note.fileUrl) : `note-${req.params.id}.pdf`;
@@ -820,6 +830,7 @@ router.get('/:id/file', async (req, res) => {
     const isDownload = req.query.download === '1' || req.query.download === 'true';
 
     res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Cache-Control', 'private, max-age=86400');
     res.setHeader(
       'Content-Disposition',
       `${isDownload ? 'attachment' : 'inline'}; filename="${downloadName}"`

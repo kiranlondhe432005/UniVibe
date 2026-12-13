@@ -10,6 +10,19 @@ import {
   startCallRingtone,
   stopCallRingtone,
 } from '../utils/sound';
+import {
+  dedupeRequest,
+  isAuthorizedForUser,
+  isCacheFresh,
+  getCachedChatSidebar,
+  setCachedChatSidebar,
+  appendCachedChatMessage,
+  updateCachedChatMessage,
+  removeCachedChatMessage,
+  updateCachedChatReadStatus,
+  updateCachedSidebarOnMessage,
+  upsertCachedNote,
+} from '../utils/authCache';
 
 const SocketContext = createContext(null);
 
@@ -29,7 +42,11 @@ export function SocketProvider({ children }) {
   const [socketInstance, setSocketInstance] = useState(null);
   const [connected, setConnected] = useState(false);
   const [onlineUserIds, setOnlineUserIds] = useState(() => new Set());
-  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [unreadChatCount, setUnreadChatCount] = useState(() => {
+    if (!user?._id) return 0;
+    const cached = getCachedChatSidebar(user._id);
+    return typeof cached?.totalUnread === 'number' ? cached.totalUnread : 0;
+  });
   const [liveNotifToasts, setLiveNotifToasts] = useState([]);
 
   const activeChatPeerIdRef = useRef(null);
@@ -125,15 +142,31 @@ export function SocketProvider({ children }) {
     updateCallState(null);
   }, [updateCallState]);
 
-  const refreshUnreadChatCount = useCallback(async () => {
-    if (!token || !isAuthenticated) return;
+  const refreshUnreadChatCount = useCallback(async (force = false) => {
+    const uid = user?._id;
+    if (!token || !isAuthenticated || !uid || !isAuthorizedForUser(uid)) return;
+
+    const cached = getCachedChatSidebar(uid);
+    if (cached && typeof cached.totalUnread === 'number') {
+      setUnreadChatCount(cached.totalUnread);
+      if (!force && isCacheFresh(uid, 'chatSidebar')) {
+        return;
+      }
+    }
+
     try {
-      const { data } = await axios.get(`${API}/chat/sidebar`);
-      if (typeof data?.totalUnread === 'number') {
-        setUnreadChatCount(data.totalUnread);
+      const data = await dedupeRequest(`${uid}:chatSidebar`, async () => {
+        const res = await axios.get(`${API}/chat/sidebar`);
+        return res.data;
+      });
+      if (data && typeof data === 'object') {
+        setCachedChatSidebar(uid, data, { markSessionSynced: true });
+        if (typeof data.totalUnread === 'number') {
+          setUnreadChatCount(data.totalUnread);
+        }
       }
     } catch {}
-  }, [token, isAuthenticated]);
+  }, [token, isAuthenticated, user?._id]);
 
   const createPeerConnection = useCallback((peerUserId, callId) => {
     const pc = new RTCPeerConnection(ICE_SERVERS);
@@ -271,13 +304,65 @@ export function SocketProvider({ children }) {
     });
 
     s.on('chat:message', (msg) => {
-      if (msg && String(msg.receiverId) === String(user._id)) {
-        refreshUnreadChatCount();
+      if (!msg) return;
+      const msgConvId = String(msg.conversationId || '');
+      if (msgConvId) {
+        appendCachedChatMessage(user._id, msgConvId, msg);
+      }
+      const senderId = String(msg.senderId || '');
+      const viewingThisChat =
+        typeof window !== 'undefined' &&
+        window.location.pathname === '/chat' &&
+        activeChatPeerIdRef.current &&
+        activeChatPeerIdRef.current === senderId;
+
+      const { knownPeer, totalUnread } = updateCachedSidebarOnMessage(
+        user._id,
+        msg,
+        Boolean(viewingThisChat)
+      );
+
+      if (String(msg.receiverId) === String(user._id)) {
+        if (knownPeer && typeof totalUnread === 'number') {
+          setUnreadChatCount(totalUnread);
+        } else {
+          refreshUnreadChatCount(true);
+        }
       }
     });
 
-    s.on('chat:status_update', () => {
-      refreshUnreadChatCount();
+    s.on('chat:status_update', ({ conversationId, readStatus } = {}) => {
+      if (conversationId && readStatus) {
+        updateCachedChatReadStatus(user._id, conversationId, readStatus);
+      }
+    });
+
+    s.on('chat:message_edited', ({ conversationId, messageId, content, isEdited, editedAt } = {}) => {
+      if (conversationId && messageId) {
+        updateCachedChatMessage(user._id, conversationId, messageId, {
+          content,
+          isEdited: Boolean(isEdited),
+          editedAt,
+        });
+      }
+    });
+
+    s.on('chat:message_deleted', ({ conversationId, messageId } = {}) => {
+      if (conversationId && messageId) {
+        removeCachedChatMessage(user._id, conversationId, messageId);
+      }
+    });
+
+    s.on('note:audit_updated', ({ note } = {}) => {
+      if (note?._id) {
+        upsertCachedNote(user._id, note);
+      }
+    });
+
+    s.on('note:published', ({ note } = {}) => {
+      if (note?._id) {
+        upsertCachedNote(user._id, note);
+      }
     });
 
     // Incoming WebRTC call
@@ -549,6 +634,7 @@ export function SocketProvider({ children }) {
         onlineUserIds,
         isUserOnline,
         unreadChatCount,
+        setUnreadChatCount,
         refreshUnreadChatCount,
         setActiveChatPeerId,
         liveNotifToasts,

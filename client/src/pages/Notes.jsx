@@ -1,23 +1,33 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import Topbar from '../components/Topbar';
 import SharePostModal from '../components/SharePostModal';
 import { useAuth, API } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
-import { resolveBackendUrl } from '../config/api';
 import axios from 'axios';
 import { getStoredNotes, saveStoredNotes, filterNotesForUser, mergeServerAndLocalNotes } from '../data/notesStore';
-import { savePdfBlob, getPdfBlob, deletePdfBlob, resolveExactPdfUrl } from '../utils/pdfStorage';
+import { savePdfBlob, deletePdfBlob, resolveExactPdfUrl, fetchAndCachePdfBlob } from '../utils/pdfStorage';
+import {
+  isAuthorizedForUser,
+  isCacheFresh,
+  dedupeRequest,
+  getCachedNotes,
+  setCachedNotes,
+  getCachedTeachers,
+  setCachedTeachers,
+} from '../utils/authCache';
 import PdfAnnotationStudio from '../components/PdfAnnotationStudio';
 
 export default function Notes() {
   const { user, incrementStat, awardVerifiedNoteXp } = useAuth();
-  const { socket, openProfileModal } = useSocket();
+  const { socket, connected, openProfileModal } = useSocket();
   const [searchParams] = useSearchParams();
   const highlightedNoteId = searchParams.get('noteId');
-  const [allNotes, setAllNotes] = useState([]);
-  const [loadingNotes, setLoadingNotes] = useState(true);
+  const initialCachedNotes = user?._id ? getCachedNotes(user._id) : null;
+  const [allNotes, setAllNotes] = useState(() => initialCachedNotes || []);
+  const [loadingNotes, setLoadingNotes] = useState(() => !initialCachedNotes);
+  const [syncingNotes, setSyncingNotes] = useState(false);
   const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [shareNoteTarget, setShareNoteTarget] = useState(null);
 
@@ -57,7 +67,7 @@ export default function Notes() {
     tags: '',
   });
 
-  const [teachersList, setTeachersList] = useState([]);
+  const [teachersList, setTeachersList] = useState(() => (user?._id ? getCachedTeachers(user._id) : null) || []);
   const [showProfDropdown, setShowProfDropdown] = useState(false);
   const [showEditProfDropdown, setShowEditProfDropdown] = useState(false);
   const [professorError, setProfessorError] = useState('');
@@ -67,41 +77,96 @@ export default function Notes() {
   const fileInputRef = useRef(null);
   const editFileInputRef = useRef(null);
 
-  // Fetch registered professors/teachers for Course Professor autocomplete
-  const loadTeachers = async () => {
-    try {
-      const { data } = await axios.get(`${API}/users/teachers`);
-      if (Array.isArray(data)) {
-        setTeachersList(data);
+  const persistNotesCache = useCallback(
+    (notesList) => {
+      if (user?._id) {
+        setCachedNotes(user._id, notesList, { markSessionSynced: true });
       }
-    } catch {}
-  };
+      saveStoredNotes(notesList);
+    },
+    [user?._id]
+  );
+
+  // Fetch registered professors/teachers for Course Professor autocomplete (cached per authorized session)
+  const loadTeachers = useCallback(
+    async (force = false) => {
+      const uid = user?._id;
+      if (!uid || !isAuthorizedForUser(uid)) return;
+
+      const cached = getCachedTeachers(uid);
+      if (cached) {
+        setTeachersList(cached);
+        if (!force && isCacheFresh(uid, 'teachers')) {
+          return;
+        }
+      }
+
+      try {
+        const data = await dedupeRequest(`${uid}:teachers`, async () => {
+          const res = await axios.get(`${API}/users/teachers`);
+          return Array.isArray(res.data) ? res.data : null;
+        });
+        if (Array.isArray(data)) {
+          setTeachersList(data);
+          setCachedTeachers(uid, data, { markSessionSynced: true });
+        }
+      } catch {}
+    },
+    [user?._id]
+  );
 
   useEffect(() => {
-    loadTeachers();
-  }, [user?._id]);
+    loadTeachers(false);
+  }, [loadTeachers]);
 
-  // Fetch notes cleanly from MongoDB (no stale demo flicker)
-  const loadNotesFromServer = async () => {
-    try {
-      const r = await axios.get(`${API}/notes`);
-      if (Array.isArray(r.data?.notes)) {
-        const merged = mergeServerAndLocalNotes(r.data.notes, getStoredNotes());
-        setAllNotes(merged);
-        saveStoredNotes(merged);
+  // Fetch notes from MongoDB only when cache is missing/stale (never reload repeatedly across tab switches)
+  const loadNotesFromServer = useCallback(
+    async (force = false) => {
+      const uid = user?._id;
+      if (!uid || !isAuthorizedForUser(uid)) {
+        setLoadingNotes(false);
+        return;
       }
-    } catch (err) {
-      if (!err?.response) {
-        setAllNotes(getStoredNotes());
+
+      const cached = getCachedNotes(uid);
+      if (cached) {
+        setAllNotes(cached);
+        setLoadingNotes(false);
+        if (!force && isCacheFresh(uid, 'notes') && connected) {
+          return;
+        }
+      } else {
+        setLoadingNotes(true);
       }
-    } finally {
-      setLoadingNotes(false);
-    }
-  };
+
+      if (force) setSyncingNotes(true);
+      try {
+        const serverNotes = await dedupeRequest(`${uid}:notes`, async () => {
+          const r = await axios.get(`${API}/notes`);
+          return Array.isArray(r.data?.notes) ? r.data.notes : null;
+        });
+        if (Array.isArray(serverNotes)) {
+          const merged = mergeServerAndLocalNotes(serverNotes, getStoredNotes());
+          setAllNotes(merged);
+          persistNotesCache(merged);
+        }
+      } catch (err) {
+        if (!err?.response && !cached) {
+          const offlineNotes = getStoredNotes();
+          setAllNotes(offlineNotes);
+          setCachedNotes(uid, offlineNotes, { markSessionSynced: false });
+        }
+      } finally {
+        setLoadingNotes(false);
+        setSyncingNotes(false);
+      }
+    },
+    [user?._id, connected, persistNotesCache]
+  );
 
   useEffect(() => {
-    loadNotesFromServer();
-  }, [user?._id]);
+    loadNotesFromServer(false);
+  }, [loadNotesFromServer]);
 
   // Real-time note status updates (verified / revision / published)
   useEffect(() => {
@@ -113,11 +178,11 @@ export default function Notes() {
           const next = exists
             ? prev.map((n) => (String(n._id) === String(note._id) ? note : n))
             : [note, ...prev];
-          saveStoredNotes(next);
+          persistNotesCache(next);
           return next;
         });
       } else {
-        loadNotesFromServer();
+        loadNotesFromServer(true);
       }
     };
     socket.on('note:audit_updated', handleNoteSync);
@@ -126,7 +191,7 @@ export default function Notes() {
       socket.off('note:audit_updated', handleNoteSync);
       socket.off('note:published', handleNoteSync);
     };
-  }, [socket]);
+  }, [socket, loadNotesFromServer, persistNotesCache]);
 
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -190,49 +255,26 @@ export default function Notes() {
   };
 
   const handleDownload = async (note) => {
-    try {
-      await axios.post(`${API}/notes/${note._id}/download`).catch(() => {});
-    } catch (e) {}
+    axios.post(`${API}/notes/${note._id}/download`).catch(() => {});
 
     const updated = allNotes.map((n) =>
       n._id === note._id ? { ...n, downloads: (n.downloads || 0) + 1 } : n
     );
     setAllNotes(updated);
-    saveStoredNotes(updated);
+    persistNotesCache(updated);
 
     const downloadName = note.fileName || `${note.title || 'notes'}.pdf`;
 
-    // 1. Download exact PDF from backend server
-    if (note.fileUrl && note.fileUrl.startsWith('/uploads')) {
-      try {
-        const resp = await fetch(`${API}/notes/${note._id}/file?download=1`);
-        if (!resp.ok) {
-          const directResp = await fetch(resolveBackendUrl(note.fileUrl));
-          if (directResp.ok) {
-            const blob = await directResp.blob();
-            triggerBlobDownload(blob, downloadName);
-            showToast(`📥 Downloaded "${downloadName}"`);
-            return;
-          }
-        } else {
-          const blob = await resp.blob();
-          triggerBlobDownload(blob, downloadName);
-          showToast(`📥 Downloaded "${downloadName}"`);
-          return;
-        }
-      } catch (e) {}
-    }
-
-    // 2. Download exact PDF from IndexedDB (if uploaded offline)
-    const idbBlob = await getPdfBlob(note._id);
-    if (idbBlob) {
-      triggerBlobDownload(idbBlob, downloadName);
+    // 1. Serve from local IndexedDB cache first, or fetch once with Bearer auth and cache locally
+    const cachedOrFetchedBlob = await fetchAndCachePdfBlob(note);
+    if (cachedOrFetchedBlob) {
+      triggerBlobDownload(cachedOrFetchedBlob, downloadName);
       showToast(`📥 Downloaded "${downloadName}"`);
       return;
     }
 
-    // 3. Direct external URL if present
-    if (note.fileUrl && note.fileUrl !== '#' && !note.fileUrl.startsWith('blob:')) {
+    // 2. Direct external URL if present
+    if (note.fileUrl && note.fileUrl !== '#' && !note.fileUrl.startsWith('blob:') && !note.fileUrl.startsWith('/uploads')) {
       const a = document.createElement('a');
       a.href = note.fileUrl;
       a.download = downloadName;
@@ -244,7 +286,7 @@ export default function Notes() {
       return;
     }
 
-    // 4. Seeded demo notes without attached binary file
+    // 3. Seeded demo notes without attached binary file
     const sampleContent = `%PDF-1.4\n% UniVibe Sample Study Guide\nTitle: ${note.title}\nCourse: ${note.course} - ${note.subject}\nUniversity: ${note.university}\nVerified: ${note.verified ? 'Yes' : 'Pending Audit'}\n\n[Summary]\n${note.description}`;
     const blob = new Blob([sampleContent], { type: 'application/pdf' });
     triggerBlobDownload(blob, downloadName.replace(/[^a-zA-Z0-9._-]/g, '_'));
@@ -263,7 +305,7 @@ export default function Notes() {
     await deletePdfBlob(id);
     const updated = allNotes.filter((n) => n._id !== id);
     setAllNotes(updated);
-    saveStoredNotes(updated);
+    persistNotesCache(updated);
     incrementStat('notesUploaded', -1);
     showToast(`🗑️ Note "${title}" removed from Vault.`);
   };
@@ -322,7 +364,7 @@ export default function Notes() {
         const res = await axios.post(`${API}/notes`, formData);
         if (res?.data?._id) {
           createdNote = res.data;
-          await savePdfBlob(createdNote._id, selectedFile);
+          await savePdfBlob(createdNote._id, selectedFile, createdNote.fileUrl || '');
         }
       } catch (uploadErr) {
         if (uploadErr?.response) {
@@ -369,7 +411,7 @@ export default function Notes() {
 
       const updated = [createdNote, ...allNotes.filter((n) => String(n._id) !== String(createdNote._id))];
       setAllNotes(updated);
-      saveStoredNotes(updated);
+      persistNotesCache(updated);
 
       incrementStat('notesUploaded', 1);
 
@@ -423,6 +465,9 @@ export default function Notes() {
         const res = await axios.put(`${API}/notes/${editNoteModal._id}`, formData);
         if (res?.data?._id) {
           serverUpdated = res.data;
+          if (editNoteModal.newFile) {
+            await savePdfBlob(serverUpdated._id, editNoteModal.newFile, serverUpdated.fileUrl || '');
+          }
         }
       } catch (e) {}
 
@@ -451,7 +496,7 @@ export default function Notes() {
       });
 
       setAllNotes(updatedList);
-      saveStoredNotes(updatedList);
+      persistNotesCache(updatedList);
 
       if (isResubmit) {
         showToast('📝 Note updated & resubmitted for faculty audit!');
@@ -483,7 +528,7 @@ export default function Notes() {
       return n;
     });
     setAllNotes(updated);
-    saveStoredNotes(updated);
+    persistNotesCache(updated);
     if (shouldAwardXp && targetNote?.author) {
       awardVerifiedNoteXp(targetNote.author, 10);
     }
@@ -516,7 +561,7 @@ export default function Notes() {
     );
 
     setAllNotes(updated);
-    saveStoredNotes(updated);
+    persistNotesCache(updated);
 
     try {
       await axios.post(`${API}/notes/${id}/reject`, {
@@ -581,7 +626,23 @@ export default function Notes() {
                 </p>
               </div>
 
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    loadNotesFromServer(true);
+                    loadTeachers(true);
+                  }}
+                  disabled={syncingNotes}
+                  className="btn btn-secondary btn-press"
+                  style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                  title="Sync latest notes from server"
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
+                    {syncingNotes ? 'sync' : 'refresh'}
+                  </span>
+                  <span>{syncingNotes ? 'Syncing...' : 'Refresh'}</span>
+                </button>
                 <button
                   onClick={() => setShowUploadModal(true)}
                   className="btn btn-primary btn-press"

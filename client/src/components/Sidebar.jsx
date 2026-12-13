@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
-import { getStoredNotes, getPendingAuditNotes } from '../data/notesStore';
+import { getPendingAuditNotes } from '../data/notesStore';
+import { getCachedAuditQueue, getCachedNotes } from '../utils/authCache';
 
 export default function Sidebar() {
   const location = useLocation();
@@ -10,30 +11,36 @@ export default function Sidebar() {
   const { unreadChatCount } = useSocket() || {};
   const isTeacher = user?.role === 'teacher';
 
-  // Dynamic Pending Audits Count (auto-syncing across tabs & updates)
-  const [pendingAuditCount, setPendingAuditCount] = useState(() => {
+  const computeAuditCount = useCallback(() => {
     try {
-      return getPendingAuditNotes(getStoredNotes()).length;
-    } catch (e) {
+      if (!isTeacher || !user?._id) return 0;
+      const q = getCachedAuditQueue(user._id);
+      if (q && Array.isArray(q.pendingNotes)) {
+        return q.pendingNotes.length;
+      }
+      const notes = getCachedNotes(user._id);
+      if (Array.isArray(notes)) {
+        return getPendingAuditNotes(notes, user._id).length;
+      }
+      return 0;
+    } catch {
       return 0;
     }
-  });
+  }, [isTeacher, user?._id]);
+
+  // Dynamic Pending Audits Count (auto-syncing via cache events without polling)
+  const [pendingAuditCount, setPendingAuditCount] = useState(computeAuditCount);
 
   useEffect(() => {
-    const updateCount = () => {
-      try {
-        setPendingAuditCount(getPendingAuditNotes(getStoredNotes()).length);
-      } catch (e) {}
-    };
+    setPendingAuditCount(computeAuditCount());
+    const updateCount = () => setPendingAuditCount(computeAuditCount());
+    window.addEventListener('uv-cache-updated', updateCount);
     window.addEventListener('storage', updateCount);
-    window.addEventListener('focus', updateCount);
-    const interval = setInterval(updateCount, 1500);
     return () => {
+      window.removeEventListener('uv-cache-updated', updateCount);
       window.removeEventListener('storage', updateCount);
-      window.removeEventListener('focus', updateCount);
-      clearInterval(interval);
     };
-  }, []);
+  }, [computeAuditCount]);
 
   const navItems = [
     { label: 'Home', path: isTeacher ? '/teacher-dashboard' : '/dashboard', icon: 'home' },
