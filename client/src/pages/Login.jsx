@@ -36,14 +36,7 @@ export default function Login() {
     setErrorMessage('');
     try {
       const res = await login(email, password, university);
-      showToast('Authentication successful! Establishing campus session...');
-      setTimeout(() => {
-        if (res?.user?.role === 'teacher') {
-          navigate('/teacher-dashboard');
-        } else {
-          navigate('/dashboard');
-        }
-      }, 600);
+      navigate(res?.user?.role === 'teacher' ? '/teacher-dashboard' : '/dashboard');
     } catch (err) {
       setErrorMessage(err?.message || 'Invalid credentials or account not registered. Please sign up first.');
     } finally {
@@ -57,14 +50,7 @@ export default function Login() {
     setLoading(true);
     try {
       const res = await login(targetEmail, 'password123', university);
-      showToast(`Welcome back, ${res?.user?.name || 'Scholar'}! Establishing session...`);
-      setTimeout(() => {
-        if (res?.user?.role === 'teacher') {
-          navigate('/teacher-dashboard');
-        } else {
-          navigate('/dashboard');
-        }
-      }, 500);
+      navigate(res?.user?.role === 'teacher' ? '/teacher-dashboard' : '/dashboard');
     } catch (err) {
       setErrorMessage(err?.message || 'Could not sign in with quick profile.');
     } finally {
@@ -78,12 +64,11 @@ export default function Login() {
       setShowSSOModal(false);
       try {
         const loggedUser = await loginAsDemo('student');
-        showToast('Federated discovery verified. Welcome to UniVibe!');
-        setTimeout(() => navigate(loggedUser?.role === 'teacher' ? '/teacher-dashboard' : '/dashboard'), 500);
+        navigate(loggedUser?.role === 'teacher' ? '/teacher-dashboard' : '/dashboard');
       } catch (err) {
         setErrorMessage(err?.message || 'SSO login failed.');
       }
-    }, 1500);
+    }, 250);
   };
 
   return (

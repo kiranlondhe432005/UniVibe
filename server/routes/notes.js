@@ -9,6 +9,17 @@ const User = require('../models/User');
 const Notification = require('../models/Notification');
 const { authentication, protect, teacherOnly } = require('../middleware/auth');
 const { findFallbackById } = require('../utils/fallbackUsers');
+const { toSafeAvatarRef } = require('../utils/userMedia');
+
+function sanitizeNoteAuthor(note) {
+  if (!note || typeof note !== 'object') return note;
+  if (note.author && typeof note.author === 'object' && note.author._id) {
+    const safePic = toSafeAvatarRef(note.author._id, note.author.profilePicture || note.author.avatar || '');
+    note.author.profilePicture = safePic;
+    note.author.avatar = safePic;
+  }
+  return note;
+}
 
 // Ensure uploads/notes directory exists
 const uploadDir = path.join(__dirname, '..', 'uploads', 'notes');
@@ -90,7 +101,9 @@ const upload = multer({
 // - Regular students can view all verified notes + their own uploaded pending/rejected notes
 router.get('/', authentication, async (req, res) => {
   try {
-    const { course, verified, search, page = 1, limit = 100 } = req.query;
+    const { course, verified, search, page: rawPage = 1, limit: rawLimit = 30 } = req.query;
+    const page = Math.max(1, Number(rawPage) || 1);
+    const limit = Math.min(100, Math.max(1, Number(rawLimit) || 30));
     const user = req.user;
     const isTeacher = user && user.role === 'teacher';
 
@@ -139,16 +152,25 @@ router.get('/', authentication, async (req, res) => {
       }
     }
 
-    const notes = await Note.find(query)
-      .select('-annotatedPreview')
-      .populate('author', 'name username university role email profilePicture avatar')
-      .populate('assignedTeacher', 'name username department university')
-      .sort({ createdAt: -1 })
-      .limit(limit * 1)
-      .skip((page - 1) * limit)
-      .lean();
-    const total = await Note.countDocuments(query);
-    res.json({ notes, total, pages: Math.ceil(total / limit) });
+    const [notes, total] = await Promise.all([
+      Note.find(query)
+        .select('-annotatedPreview')
+        .populate('author', 'name username university role email profilePicture avatar')
+        .populate('assignedTeacher', 'name username department university')
+        .sort({ createdAt: -1 })
+        .limit(limit)
+        .skip((page - 1) * limit)
+        .lean(),
+      Note.countDocuments(query),
+    ]);
+    const pages = Math.ceil(total / limit);
+    res.json({
+      notes: notes.map(sanitizeNoteAuthor),
+      total,
+      page,
+      pages,
+      hasMore: page < pages,
+    });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -176,7 +198,7 @@ router.get('/audit-queue', protect, teacherOnly, async (req, res) => {
       Note.countDocuments({ verified: true }),
     ]);
 
-    res.json({ pendingNotes, verifiedCount });
+    res.json({ pendingNotes: pendingNotes.map(sanitizeNoteAuthor), verifiedCount });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -344,7 +366,7 @@ router.post('/', protect, upload.single('file'), async (req, res) => {
         sender: req.user._id,
         senderName: req.user.name,
         senderUsername: req.user.username || '',
-        senderAvatar: req.user.profilePicture || req.user.avatar || '',
+        senderAvatar: toSafeAvatarRef(req.user._id, req.user.profilePicture || req.user.avatar || ''),
         title: 'New Student Note Awaiting Audit 📄',
         message: `${req.user.name} submitted "${note.title}" (${note.course}) to you for verification.`,
         type: 'note',
@@ -494,7 +516,7 @@ router.put('/:id', protect, upload.single('file'), async (req, res) => {
           sender: req.user._id,
           senderName: req.user.name,
           senderUsername: req.user.username || '',
-          senderAvatar: req.user.profilePicture || req.user.avatar || '',
+          senderAvatar: toSafeAvatarRef(req.user._id, req.user.profilePicture || req.user.avatar || ''),
           title: 'Revised Student Note Resubmitted 📄',
           message: `${req.user.name} resubmitted "${note.title}" (${note.course}) for your verification.`,
           type: 'note',
@@ -599,7 +621,7 @@ router.post('/:id/verify', protect, teacherOnly, async (req, res) => {
         sender: req.user._id,
         senderName: req.user.name,
         senderUsername: req.user.username || '',
-        senderAvatar: req.user.profilePicture || req.user.avatar || '',
+        senderAvatar: toSafeAvatarRef(req.user._id, req.user.profilePicture || req.user.avatar || ''),
         title: 'Note Verified by Faculty! 🎓',
         message: `Your study guide "${note.title}" has been verified by ${req.user.name} and published to the campus vault${shouldAwardXp ? ' (+10 XP awarded!)' : ''}.`,
         type: 'note',
@@ -691,7 +713,7 @@ router.post('/:id/reject', protect, teacherOnly, async (req, res) => {
         sender: req.user._id,
         senderName: req.user.name,
         senderUsername: req.user.username || '',
-        senderAvatar: req.user.profilePicture || req.user.avatar || '',
+        senderAvatar: toSafeAvatarRef(req.user._id, req.user.profilePicture || req.user.avatar || ''),
         title: 'Faculty PDF Markup & Revision Requested ✏️',
         message: `Faculty feedback on "${note.title}": "${reason}". Direct PDF annotations with circles & notes have been attached. Please review and resubmit.`,
         type: 'note',
@@ -770,6 +792,13 @@ router.delete('/:id', protect, async (req, res) => {
       });
     }
 
+    const io = req.app.get('io');
+    if (io) {
+      const emitAll =
+        typeof io.emitBroadcast === 'function' ? io.emitBroadcast : (ev, d) => io.emit(ev, d);
+      emitAll('note:deleted', { id: String(req.params.id) });
+    }
+
     res.json({ success: true, message: 'Note deleted successfully', id: req.params.id });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -792,8 +821,16 @@ router.post('/:id/download', authentication, async (req, res) => {
       req.params.id,
       { $inc: { downloads: 1 } },
       { new: true }
-    );
+    ).select('downloads fileUrl');
     if (!note) return res.status(404).json({ message: 'Note not found' });
+
+    const io = req.app.get('io');
+    if (io) {
+      const emitAll =
+        typeof io.emitBroadcast === 'function' ? io.emitBroadcast : (ev, d) => io.emit(ev, d);
+      emitAll('note:downloaded', { noteId: String(note._id), downloads: note.downloads });
+    }
+
     res.json({ downloads: note.downloads, fileUrl: note.fileUrl });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -824,6 +861,7 @@ router.get('/:id/file', async (req, res) => {
       'Content-Disposition',
       `${isDownload ? 'attachment' : 'inline'}; filename="${downloadName}"`
     );
+    res.setHeader('Cache-Control', 'public, max-age=3600');
 
     if (fs.existsSync(diskPath)) {
       return res.sendFile(diskPath);
@@ -886,9 +924,15 @@ router.get('/:id', authentication, async (req, res) => {
       return res.json(note);
     }
 
-    const note = await Note.findById(req.params.id).populate('author', 'name username university role profilePicture avatar');
+    const query = Note.findById(req.params.id);
+    if (req.query.includePreview !== '1') {
+      query.select('-annotatedPreview');
+    }
+    const note = await query
+      .populate('author', 'name username university role profilePicture avatar')
+      .lean();
     if (!note) return res.status(404).json({ message: 'Note not found' });
-    res.json(note);
+    res.json(sanitizeNoteAuthor(note));
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

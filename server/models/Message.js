@@ -74,5 +74,7 @@ const messageSchema = new mongoose.Schema(
 );
 
 messageSchema.index({ conversationId: 1, createdAt: 1 });
+messageSchema.index({ conversationId: 1, createdAt: -1 });
+messageSchema.index({ receiverId: 1, readStatus: 1, conversationId: 1 });
 
 module.exports = mongoose.model('Message', messageSchema);

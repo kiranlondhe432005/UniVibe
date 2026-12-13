@@ -30,5 +30,7 @@ const noteSchema = new mongoose.Schema({
 
 noteSchema.index({ assignedTeacher: 1, verified: 1, createdAt: -1 });
 noteSchema.index({ verified: 1, createdAt: -1 });
+noteSchema.index({ author: 1, createdAt: -1 });
+noteSchema.index({ course: 1, verified: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Note', noteSchema);

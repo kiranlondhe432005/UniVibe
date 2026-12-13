@@ -6,6 +6,7 @@ import Topbar from '../components/Topbar';
 import { useAuth, API, getUsersDb } from '../context/AuthContext';
 import { getStoredNotes } from '../data/notesStore';
 import { getEffectiveStreak } from '../utils/streak';
+import { compressImageFile } from '../utils/imageCompress';
 
 const defaultCovers = [
   { id: 'stanford', name: 'Stanford Quad', url: 'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?auto=format&fit=crop&w=1600&q=80' },
@@ -167,39 +168,40 @@ export default function Profile() {
     setShowEditModal(true);
   };
 
-  const handleProfilePicUpload = (e) => {
+  const handleProfilePicUpload = async (e) => {
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 5 * 1024 * 1024) {
         showToast('⚠️ Image file too large. Please select under 5MB.');
         return;
       }
-      const reader = new FileReader();
-      reader.onload = (event) => {
+      try {
+        const compressed = await compressImageFile(file, { maxWidth: 400, maxHeight: 400, quality: 0.82 });
         setEditData((prev) => ({
           ...prev,
-          profilePicture: event.target?.result || '',
+          profilePicture: compressed,
         }));
-      };
-      reader.readAsDataURL(file);
+      } catch {
+        showToast('⚠️ Unable to process selected image.');
+      }
     }
   };
 
-  const handleCoverUpload = (e) => {
+  const handleCoverUpload = async (e) => {
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 8 * 1024 * 1024) {
         showToast('⚠️ Cover image too large. Please select under 8MB.');
         return;
       }
-      const reader = new FileReader();
-      reader.onload = async (event) => {
-        const coverDataUrl = event.target?.result || '';
+      try {
+        const coverDataUrl = await compressImageFile(file, { maxWidth: 1400, maxHeight: 500, quality: 0.8 });
         await updateProfile({ coverImage: coverDataUrl });
         setShowCoverModal(false);
         showToast('🖼️ Profile cover photo updated!');
-      };
-      reader.readAsDataURL(file);
+      } catch {
+        showToast('⚠️ Unable to process cover image.');
+      }
     }
   };
 

@@ -8,53 +8,6 @@ import { useSocket } from '../context/SocketContext';
 import { resolveBackendUrl } from '../config/api';
 import axios from 'axios';
 
-const defaultFeedPosts = [
-  {
-    _id: 'f1',
-    author: { name: 'Aarav Sharma', university: 'SPPU, Pune', dept: 'Computer Engineering', role: 'student' },
-    timeAgo: '2 hrs ago • Academic Milestone',
-    caption: 'Cleared Semester 7 with 9.2 SGPA! Grateful to Prof. Mehta and my study pod for the Algorithms & DBMS revision sessions 🎓🏆',
-    imageUrl: 'https://images.unsplash.com/photo-1523240795612-9a054b0db644?auto=format&fit=crop&w=1000&q=80',
-    tags: ['#SemesterResults', '#DeansList', '#SPPU'],
-    category: 'results',
-    likesCount: 242,
-    commentsCount: 18,
-    comments: [
-      { id: 'c1', authorName: 'Priya Singh', text: 'Congratulations! Well deserved 🎉' },
-    ],
-    isLiked: false,
-    isBookmarked: false,
-  },
-  {
-    _id: 'f2',
-    author: { name: 'Rhea Kapoor', university: 'COEP, Pune', dept: 'Computer Science', role: 'student' },
-    timeAgo: '5 hrs ago • Project Showcase',
-    caption: 'Our team placed 1st at the Campus Innovation Hackathon! Built an AI-powered study companion & notes verifier in 24 hours 🚀💻',
-    imageUrl: 'https://images.unsplash.com/photo-1504384308090-c894fdcc538d?auto=format&fit=crop&w=1000&q=80',
-    tags: ['#HackathonWinner', '#Projects', '#CampusPride'],
-    category: 'projects',
-    likesCount: 189,
-    commentsCount: 14,
-    comments: [],
-    isLiked: false,
-    isBookmarked: false,
-  },
-  {
-    _id: 'f3',
-    author: { name: 'Prof. Arjun Mehta', university: 'SPPU, Pune', dept: 'Computer Engineering', role: 'teacher' },
-    timeAgo: '1 day ago • Faculty Notice',
-    caption: 'Faculty Update: End-semester practical schedules and verified reference notes for CS204 & CS301 are now live in the Notes Vault. Keep up the daily CodeArena practice! 📚✨',
-    imageUrl: '',
-    tags: ['#FacultyNotice', '#ExamPrep', '#CS204'],
-    category: 'faculty',
-    likesCount: 315,
-    commentsCount: 27,
-    comments: [],
-    isLiked: false,
-    isBookmarked: false,
-  },
-];
-
 function normalizeServerPost(p, currentUserId) {
   const likesArr = Array.isArray(p.likes) ? p.likes : [];
   const commentsArr = Array.isArray(p.comments) ? p.comments : [];
@@ -87,19 +40,12 @@ function normalizeServerPost(p, currentUserId) {
 
 export default function Feed() {
   const { user, incrementStat, followUser } = useAuth();
-  const { openProfileModal } = useSocket();
+  const { socket, openProfileModal } = useSocket();
   const [searchParams] = useSearchParams();
   const highlightedPostId = searchParams.get('postId');
-  const [posts, setPosts] = useState(() => {
-    const saved = localStorage.getItem('uvCampusFeed');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      } catch (e) {}
-    }
-    return defaultFeedPosts;
-  });
+  const [posts, setPosts] = useState([]);
+  const [topContributors, setTopContributors] = useState([]);
+  const [loadingFeed, setLoadingFeed] = useState(true);
   const [category, setCategory] = useState('all');
   const [showPostModal, setShowPostModal] = useState(false);
   const [sharePostTarget, setSharePostTarget] = useState(null);
@@ -132,17 +78,97 @@ export default function Feed() {
   };
 
   useEffect(() => {
-    axios
-      .get(`${API}/feed`)
-      .then((res) => {
-        if (Array.isArray(res.data) && res.data.length > 0) {
-          const normalized = res.data.map((p) => normalizeServerPost(p, user?._id));
+    let cancelled = false;
+    Promise.all([
+      axios.get(`${API}/feed`).catch(() => null),
+      axios.get(`${API}/users/leaderboard`).catch(() => null),
+    ])
+      .then(([feedRes, lbRes]) => {
+        if (cancelled) return;
+        if (Array.isArray(feedRes?.data)) {
+          const normalized = feedRes.data.map((p) => normalizeServerPost(p, user?._id));
           setPosts(normalized);
           safeCacheFeed(normalized);
         }
+        if (Array.isArray(lbRes?.data)) {
+          setTopContributors(lbRes.data.slice(0, 4));
+        }
       })
-      .catch(() => {});
+      .finally(() => {
+        if (!cancelled) setLoadingFeed(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [user?._id]);
+
+  // Real-time Socket.IO sync for posts, likes, comments & deletes
+  useEffect(() => {
+    if (!socket) return;
+    const onFeedCreated = (post) => {
+      if (!post?._id) return;
+      const normalized = normalizeServerPost(post, user?._id);
+      setPosts((prev) => {
+        if (prev.some((p) => String(p._id) === String(normalized._id))) return prev;
+        const next = [normalized, ...prev];
+        safeCacheFeed(next);
+        return next;
+      });
+    };
+    const onFeedLiked = ({ postId, userId, likesCount, liked } = {}) => {
+      if (!postId) return;
+      setPosts((prev) => {
+        const next = prev.map((p) => {
+          if (String(p._id) !== String(postId)) return p;
+          const isMe = user?._id && String(userId) === String(user._id);
+          return {
+            ...p,
+            likesCount: typeof likesCount === 'number' ? likesCount : p.likesCount,
+            isLiked: isMe ? Boolean(liked) : p.isLiked,
+          };
+        });
+        safeCacheFeed(next);
+        return next;
+      });
+    };
+    const onFeedCommented = ({ postId, comment, commentsCount } = {}) => {
+      if (!postId || !comment) return;
+      setPosts((prev) => {
+        const next = prev.map((p) => {
+          if (String(p._id) !== String(postId)) return p;
+          const existing = Array.isArray(p.comments) ? p.comments : [];
+          if (comment._id && existing.some((c) => String(c._id) === String(comment._id))) return p;
+          const nextComments = [...existing, comment];
+          return {
+            ...p,
+            comments: nextComments,
+            commentsCount: typeof commentsCount === 'number' ? commentsCount : nextComments.length,
+          };
+        });
+        safeCacheFeed(next);
+        return next;
+      });
+    };
+    const onFeedDeleted = ({ postId } = {}) => {
+      if (!postId) return;
+      setPosts((prev) => {
+        const next = prev.filter((p) => String(p._id) !== String(postId));
+        safeCacheFeed(next);
+        return next;
+      });
+    };
+
+    socket.on('feed:created', onFeedCreated);
+    socket.on('feed:liked', onFeedLiked);
+    socket.on('feed:commented', onFeedCommented);
+    socket.on('feed:deleted', onFeedDeleted);
+    return () => {
+      socket.off('feed:created', onFeedCreated);
+      socket.off('feed:liked', onFeedLiked);
+      socket.off('feed:commented', onFeedCommented);
+      socket.off('feed:deleted', onFeedDeleted);
+    };
+  }, [socket, user?._id]);
 
   useEffect(() => {
     if (!highlightedPostId) return;
@@ -175,18 +201,15 @@ export default function Feed() {
   };
 
   const handleLike = async (id) => {
-    try {
-      await axios.post(`${API}/feed/${id}/like`).catch(() => {});
-    } catch (e) {}
-
+    // Optimistic immediate toggle on click
     setPosts((prev) => {
       const updated = prev.map((p) => {
-        if (p._id === id) {
+        if (String(p._id) === String(id)) {
           const nextLiked = !p.isLiked;
           return {
             ...p,
             isLiked: nextLiked,
-            likesCount: Math.max(0, nextLiked ? p.likesCount + 1 : p.likesCount - 1),
+            likesCount: Math.max(0, (p.likesCount || 0) + (nextLiked ? 1 : -1)),
           };
         }
         return p;
@@ -194,6 +217,39 @@ export default function Feed() {
       safeCacheFeed(updated);
       return updated;
     });
+
+    try {
+      const { data } = await axios.post(`${API}/feed/${id}/like`);
+      if (data && typeof data.likes === 'number') {
+        setPosts((prev) => {
+          const synced = prev.map((p) =>
+            String(p._id) === String(id)
+              ? { ...p, likesCount: data.likes, isLiked: Boolean(data.liked) }
+              : p
+          );
+          safeCacheFeed(synced);
+          return synced;
+        });
+      }
+    } catch {
+      // Revert optimistic toggle if request failed
+      setPosts((prev) => {
+        const reverted = prev.map((p) => {
+          if (String(p._id) === String(id)) {
+            const nextLiked = !p.isLiked;
+            return {
+              ...p,
+              isLiked: nextLiked,
+              likesCount: Math.max(0, (p.likesCount || 0) + (nextLiked ? 1 : -1)),
+            };
+          }
+          return p;
+        });
+        safeCacheFeed(reverted);
+        return reverted;
+      });
+      showToast('Unable to update like right now.');
+    }
   };
 
   const handleBookmark = (id) => {
@@ -208,32 +264,30 @@ export default function Feed() {
   const handleAddComment = async (postId) => {
     const text = commentInput.trim();
     if (!text) return;
+    setCommentInput('');
 
     try {
-      await axios.post(`${API}/feed/${postId}/comment`, { text }).catch(() => {});
-    } catch (e) {}
-
-    setPosts((prev) => {
-      const updated = prev.map((p) => {
-        if (p._id === postId) {
-          const nextComments = [
-            ...(p.comments || []),
-            {
-              id: 'c-' + Date.now(),
-              authorName: user?.name || 'Campus Member',
-              authorRole: user?.role || 'student',
-              text,
-            },
-          ];
-          return { ...p, comments: nextComments, commentsCount: nextComments.length };
-        }
-        return p;
-      });
-      safeCacheFeed(updated);
-      return updated;
-    });
-    setCommentInput('');
-    showToast('Comment added!');
+      const { data: savedComment } = await axios.post(`${API}/feed/${postId}/comment`, { text });
+      if (savedComment) {
+        setPosts((prev) => {
+          const updated = prev.map((p) => {
+            if (String(p._id) !== String(postId)) return p;
+            const existing = Array.isArray(p.comments) ? p.comments : [];
+            if (savedComment._id && existing.some((c) => String(c._id) === String(savedComment._id))) {
+              return p;
+            }
+            const nextComments = [...existing, savedComment];
+            return { ...p, comments: nextComments, commentsCount: nextComments.length };
+          });
+          safeCacheFeed(updated);
+          return updated;
+        });
+      }
+      showToast('Comment added!');
+    } catch {
+      setCommentInput(text);
+      showToast('Unable to post comment.');
+    }
   };
 
   const handleDeletePost = async (id) => {
@@ -283,35 +337,24 @@ export default function Feed() {
           createdPost = normalizeServerPost(res.data, user?._id);
         }
       }
-    } catch (err) {}
-
-    if (!createdPost) {
-      createdPost = {
-        _id: 'f-' + Date.now(),
-        author: {
-          _id: user?._id,
-          name: user?.name || 'Campus Scholar',
-          university: user?.university || 'SPPU',
-          dept: user?.department || 'Computer Engineering',
-          role: user?.role || 'student',
-        },
-        timeAgo: 'Just now',
-        caption: newCaption.trim(),
-        imageUrl: imagePreview || newImageUrl.trim(),
-        tags: parsedTags,
-        category: newCategory,
-        likesCount: 1,
-        commentsCount: 0,
-        comments: [],
-        isLiked: true,
-        isBookmarked: false,
-        isUserUploaded: true,
-      };
+    } catch (err) {
+      showToast(err?.response?.data?.message || 'Unable to publish post right now.');
+      setSubmitting(false);
+      return;
     }
 
-    const updatedPosts = [createdPost, ...posts];
-    setPosts(updatedPosts);
-    safeCacheFeed(updatedPosts);
+    if (!createdPost) {
+      showToast('Unable to publish post right now.');
+      setSubmitting(false);
+      return;
+    }
+
+    setPosts((prev) => {
+      if (prev.some((p) => String(p._id) === String(createdPost._id))) return prev;
+      const updated = [createdPost, ...prev];
+      safeCacheFeed(updated);
+      return updated;
+    });
     incrementStat('feedCount', 1);
     setShowPostModal(false);
     showToast('🚀 Post published to Campus Feed (+10 XP)!');
@@ -335,7 +378,7 @@ export default function Feed() {
     return p.category === category;
   });
 
-  const featuredPost = posts[0] || defaultFeedPosts[0];
+  const featuredPost = posts[0] || null;
 
   return (
     <div className="sidebar-layout">
@@ -405,7 +448,12 @@ export default function Feed() {
             <div className="uv-grid-feed">
               {/* Left Column: Feed Stream */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-                {filteredPosts.length === 0 ? (
+                {loadingFeed ? (
+                  <div className="card" style={{ padding: '3rem', backgroundColor: '#FFFFFF', textAlign: 'center' }}>
+                    <div className="spinner" style={{ margin: '0 auto 0.75rem' }} />
+                    <div style={{ fontSize: '0.875rem', fontWeight: 600, color: '#6B7280' }}>Loading live campus feed...</div>
+                  </div>
+                ) : filteredPosts.length === 0 ? (
                   <div className="card" style={{ padding: '3rem', backgroundColor: '#FFFFFF', textAlign: 'center' }}>
                     <span className="material-symbols-outlined" style={{ fontSize: 44, color: '#9CA3AF', marginBottom: '0.5rem' }}>dynamic_feed</span>
                     <h3 style={{ fontSize: '1.125rem', fontWeight: 700, color: '#111827' }}>No posts in this category yet</h3>
@@ -658,6 +706,12 @@ export default function Feed() {
                                 placeholder="Write a comment..."
                                 value={commentInput}
                                 onChange={(e) => setCommentInput(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleAddComment(p._id);
+                                  }
+                                }}
                                 className="form-input"
                                 style={{ fontSize: '0.8125rem', padding: '0.4rem 0.75rem' }}
                               />
@@ -681,6 +735,7 @@ export default function Feed() {
               {/* Right Column: Sticky Highlights & Contributors */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
                 {/* Featured Feed Highlight */}
+                {featuredPost && (
                 <div className="card anim-fade-in-up" style={{ padding: '1.5rem', backgroundColor: '#FFFFFF' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#B45309', fontSize: '0.6875rem', fontWeight: 800, letterSpacing: '0.05em' }}>
@@ -699,6 +754,7 @@ export default function Feed() {
                     <strong style={{ color: '#111827' }}>{featuredPost.author?.name}</strong>
                   </div>
                 </div>
+                )}
 
                 {/* Top Campus Contributors */}
                 <div className="card anim-fade-in-up delay-1" style={{ padding: '1.5rem', backgroundColor: '#FFFFFF' }}>
@@ -707,27 +763,29 @@ export default function Feed() {
                       <span className="material-symbols-outlined">military_tech</span>
                       <h3 style={{ fontSize: '1rem', fontWeight: 700 }}>Top Contributors</h3>
                     </div>
-                    <span className="badge badge-gray">This Week</span>
+                    <span className="badge badge-gray">Live XP</span>
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
-                    {[
-                      { medal: '🥇', handle: 'Aarav Sharma', uni: 'SPPU', karma: '9.2 SGPA' },
-                      { medal: '🥈', handle: 'Rhea Kapoor', uni: 'COEP', karma: 'Hackathon #1' },
-                      { medal: '🥉', handle: 'Prof. Arjun Mehta', uni: 'SPPU', karma: 'Faculty Lead' },
-                      { medal: '4th', handle: 'Priya Singh', uni: 'SPPU', karma: '18 Notes' },
-                    ].map((leader) => (
-                      <div key={leader.handle} style={{ padding: '0.625rem 0.75rem', borderRadius: '0.5rem', backgroundColor: '#F9FAFB', border: '1px solid #E5E7EB', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    {topContributors.length === 0 ? (
+                      <div style={{ fontSize: '0.75rem', color: '#6B7280', textAlign: 'center', padding: '0.75rem' }}>
+                        No contributor rankings yet.
+                      </div>
+                    ) : topContributors.map((leader, idx) => {
+                      const medals = ['🥇', '🥈', '🥉', '4th'];
+                      return (
+                      <div key={leader._id || idx} style={{ padding: '0.625rem 0.75rem', borderRadius: '0.5rem', backgroundColor: '#F9FAFB', border: '1px solid #E5E7EB', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                          <span style={{ fontSize: '1.125rem' }}>{leader.medal}</span>
+                          <span style={{ fontSize: '1.125rem' }}>{medals[idx] || `${idx + 1}th`}</span>
                           <div>
-                            <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#111827' }}>{leader.handle}</div>
-                            <div style={{ fontSize: '0.6875rem', color: '#6B7280' }}>{leader.uni}</div>
+                            <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#111827' }}>{leader.name}</div>
+                            <div style={{ fontSize: '0.6875rem', color: '#6B7280' }}>{leader.department || leader.university || 'UniVibe'}</div>
                           </div>
                         </div>
-                        <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#111827' }}>{leader.karma}</span>
+                        <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#111827' }}>{leader.xp || 0} XP</span>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 

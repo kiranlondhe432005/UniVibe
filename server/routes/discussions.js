@@ -3,6 +3,7 @@ const router = express.Router();
 const Discussion = require('../models/Discussion');
 const User = require('../models/User');
 const { authentication, protect } = require('../middleware/auth');
+const { toSafeAvatarRef } = require('../utils/userMedia');
 
 router.get('/', authentication, async (req, res) => {
   try {
@@ -14,7 +15,24 @@ router.get('/', authentication, async (req, res) => {
       .populate('author', 'name username university role verified profilePicture avatar')
       .populate('replies.author', 'name username university role verified profilePicture avatar')
       .sort({ createdAt: -1 })
-      .limit(30);
+      .limit(30)
+      .lean();
+    discussions.forEach((d) => {
+      if (d.author?._id) {
+        const pic = toSafeAvatarRef(d.author._id, d.author.profilePicture || d.author.avatar || '');
+        d.author.profilePicture = pic;
+        d.author.avatar = pic;
+      }
+      if (Array.isArray(d.replies)) {
+        d.replies.forEach((r) => {
+          if (r.author?._id) {
+            const pic = toSafeAvatarRef(r.author._id, r.author.profilePicture || r.author.avatar || '');
+            r.author.profilePicture = pic;
+            r.author.avatar = pic;
+          }
+        });
+      }
+    });
     res.json(discussions);
   } catch (err) {
     res.status(500).json({ message: err.message });

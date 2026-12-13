@@ -7,7 +7,14 @@ import { useAuth, API } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { resolveBackendUrl } from '../config/api';
 import axios from 'axios';
-import { getStoredNotes, saveStoredNotes, filterNotesForUser, mergeServerAndLocalNotes } from '../data/notesStore';
+import {
+  getStoredNotes,
+  getCachedServerNotes,
+  saveStoredNotes,
+  filterNotesForUser,
+  mergeServerAndLocalNotes,
+} from '../data/notesStore';
+import { getSessionNotes, setSessionNotes } from '../utils/sessionCache';
 import { savePdfBlob, getPdfBlob, deletePdfBlob, resolveExactPdfUrl } from '../utils/pdfStorage';
 import PdfAnnotationStudio from '../components/PdfAnnotationStudio';
 
@@ -16,8 +23,13 @@ export default function Notes() {
   const { socket, openProfileModal } = useSocket();
   const [searchParams] = useSearchParams();
   const highlightedNoteId = searchParams.get('noteId');
-  const [allNotes, setAllNotes] = useState([]);
-  const [loadingNotes, setLoadingNotes] = useState(true);
+  const initialSessNotes = getSessionNotes(user?._id);
+  const initialNotes = initialSessNotes?.notes || getCachedServerNotes();
+  const [allNotes, setAllNotes] = useState(initialNotes);
+  const [notesPage, setNotesPage] = useState(initialSessNotes?.page || 1);
+  const [notesHasMore, setNotesHasMore] = useState(Boolean(initialSessNotes?.hasMore));
+  const [loadingMoreNotes, setLoadingMoreNotes] = useState(false);
+  const [loadingNotes, setLoadingNotes] = useState(() => initialNotes.length === 0);
   const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [shareNoteTarget, setShareNoteTarget] = useState(null);
 
@@ -78,29 +90,62 @@ export default function Notes() {
   };
 
   useEffect(() => {
-    loadTeachers();
-  }, [user?._id]);
+    if (user?.role && user.role !== 'teacher') {
+      loadTeachers();
+    }
+  }, [user?._id, user?.role]);
 
-  // Fetch notes cleanly from MongoDB (no stale demo flicker)
-  const loadNotesFromServer = async () => {
+  const persistNotesState = (nextNotes, meta = {}) => {
+    setAllNotes(nextNotes);
+    saveStoredNotes(nextNotes);
+    setSessionNotes(user?._id, nextNotes, {
+      hasMore: meta.hasMore !== undefined ? meta.hasMore : notesHasMore,
+      page: meta.page !== undefined ? meta.page : notesPage,
+      total: meta.total !== undefined ? meta.total : nextNotes.length,
+    });
+  };
+
+  // Fetch uploaded notes from MongoDB (instant session cache on repeat visits, paginated for scale)
+  const loadNotesFromServer = async (pageNum = 1, append = false) => {
     try {
-      const r = await axios.get(`${API}/notes`);
+      if (append) setLoadingMoreNotes(true);
+      const r = await axios.get(`${API}/notes`, { params: { page: pageNum, limit: 30 } });
       if (Array.isArray(r.data?.notes)) {
-        const merged = mergeServerAndLocalNotes(r.data.notes, getStoredNotes());
-        setAllNotes(merged);
-        saveStoredNotes(merged);
+        const hasMore = Boolean(r.data.hasMore);
+        const total = Number(r.data.total) || r.data.notes.length;
+        setNotesPage(pageNum);
+        setNotesHasMore(hasMore);
+
+        let nextNotes;
+        if (append) {
+          const seen = new Set(allNotes.map((n) => String(n._id)));
+          nextNotes = [...allNotes, ...r.data.notes.filter((n) => !seen.has(String(n._id)))];
+        } else {
+          nextNotes = mergeServerAndLocalNotes(r.data.notes, getStoredNotes());
+        }
+        localStorage.setItem('uvNotesSource', 'server');
+        persistNotesState(nextNotes, { hasMore, page: pageNum, total });
       }
     } catch (err) {
-      if (!err?.response) {
-        setAllNotes(getStoredNotes());
+      if (!err?.response && !append) {
+        const localOnly = getStoredNotes();
+        setAllNotes(localOnly);
       }
     } finally {
       setLoadingNotes(false);
+      setLoadingMoreNotes(false);
     }
   };
 
   useEffect(() => {
-    loadNotesFromServer();
+    const sess = getSessionNotes(user?._id);
+    if (sess?.notes?.length) {
+      setAllNotes(sess.notes);
+      setNotesPage(sess.page || 1);
+      setNotesHasMore(Boolean(sess.hasMore));
+      setLoadingNotes(false);
+    }
+    loadNotesFromServer(1, false);
   }, [user?._id]);
 
   // Real-time note status updates (verified / revision / published)
@@ -114,17 +159,40 @@ export default function Notes() {
             ? prev.map((n) => (String(n._id) === String(note._id) ? note : n))
             : [note, ...prev];
           saveStoredNotes(next);
+          setSessionNotes(user?._id, next, { hasMore: notesHasMore, page: notesPage });
           return next;
         });
       } else {
-        loadNotesFromServer();
+        loadNotesFromServer(1, false);
       }
+    };
+    const handleNoteDeleted = ({ id } = {}) => {
+      if (!id) return;
+      setAllNotes((prev) => {
+        const next = prev.filter((n) => String(n._id) !== String(id));
+        saveStoredNotes(next);
+        setSessionNotes(user?._id, next, { hasMore: notesHasMore, page: notesPage });
+        return next;
+      });
+    };
+    const handleNoteDownloaded = ({ noteId, downloads } = {}) => {
+      if (!noteId || typeof downloads !== 'number') return;
+      setAllNotes((prev) => {
+        const next = prev.map((n) => (String(n._id) === String(noteId) ? { ...n, downloads } : n));
+        saveStoredNotes(next);
+        setSessionNotes(user?._id, next, { hasMore: notesHasMore, page: notesPage });
+        return next;
+      });
     };
     socket.on('note:audit_updated', handleNoteSync);
     socket.on('note:published', handleNoteSync);
+    socket.on('note:deleted', handleNoteDeleted);
+    socket.on('note:downloaded', handleNoteDownloaded);
     return () => {
       socket.off('note:audit_updated', handleNoteSync);
       socket.off('note:published', handleNoteSync);
+      socket.off('note:deleted', handleNoteDeleted);
+      socket.off('note:downloaded', handleNoteDownloaded);
     };
   }, [socket]);
 
@@ -197,8 +265,7 @@ export default function Notes() {
     const updated = allNotes.map((n) =>
       n._id === note._id ? { ...n, downloads: (n.downloads || 0) + 1 } : n
     );
-    setAllNotes(updated);
-    saveStoredNotes(updated);
+    persistNotesState(updated);
 
     const downloadName = note.fileName || `${note.title || 'notes'}.pdf`;
 
@@ -262,8 +329,7 @@ export default function Notes() {
 
     await deletePdfBlob(id);
     const updated = allNotes.filter((n) => n._id !== id);
-    setAllNotes(updated);
-    saveStoredNotes(updated);
+    persistNotesState(updated);
     incrementStat('notesUploaded', -1);
     showToast(`🗑️ Note "${title}" removed from Vault.`);
   };
@@ -450,8 +516,7 @@ export default function Notes() {
         return n;
       });
 
-      setAllNotes(updatedList);
-      saveStoredNotes(updatedList);
+      persistNotesState(updatedList);
 
       if (isResubmit) {
         showToast('📝 Note updated & resubmitted for faculty audit!');
@@ -482,8 +547,7 @@ export default function Notes() {
       }
       return n;
     });
-    setAllNotes(updated);
-    saveStoredNotes(updated);
+    persistNotesState(updated);
     if (shouldAwardXp && targetNote?.author) {
       awardVerifiedNoteXp(targetNote.author, 10);
     }
@@ -515,8 +579,7 @@ export default function Notes() {
         : item
     );
 
-    setAllNotes(updated);
-    saveStoredNotes(updated);
+    persistNotesState(updated);
 
     try {
       await axios.post(`${API}/notes/${id}/reject`, {
@@ -925,6 +988,20 @@ export default function Notes() {
                 })
               )}
             </div>
+
+            {notesHasMore && !loadingNotes && (
+              <div style={{ display: 'flex', justifyContent: 'center', marginTop: '0.25rem' }}>
+                <button
+                  type="button"
+                  disabled={loadingMoreNotes}
+                  onClick={() => loadNotesFromServer(notesPage + 1, true)}
+                  className="btn btn-secondary btn-press"
+                  style={{ fontSize: '0.8125rem', padding: '0.6rem 1.25rem' }}
+                >
+                  {loadingMoreNotes ? 'Loading more notes...' : 'Load More Study Guides'}
+                </button>
+              </div>
+            )}
 
           </div>
         </main>

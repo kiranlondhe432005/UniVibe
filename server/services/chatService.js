@@ -3,6 +3,7 @@ const Conversation = require('../models/Conversation');
 const Message = require('../models/Message');
 const Notification = require('../models/Notification');
 const User = require('../models/User');
+const { toSafeAvatarRef } = require('../utils/userMedia');
 
 async function findOrCreateConversation(userAId, userBId) {
   if (!mongoose.Types.ObjectId.isValid(userAId) || !mongoose.Types.ObjectId.isValid(userBId)) {
@@ -134,15 +135,17 @@ async function createAndEmitMessage({ io, isUserOnline, senderUser, payload }) {
       ? `Shared ${sharedPost.postType === 'note' ? 'Note' : 'Post'}: ${sharedPost.title || sharedPost.content?.slice(0, 40) || 'View Post'}`
       : trimmedContent;
 
+  const senderAvatar = toSafeAvatarRef(senderUser._id, senderUser.profilePicture || senderUser.avatar || '');
   const senderSummary = {
     _id: senderUser._id,
     name: senderUser.name,
     username: senderUser.username,
-    profilePicture: senderUser.profilePicture || senderUser.avatar || '',
-    avatar: senderUser.profilePicture || senderUser.avatar || '',
+    profilePicture: senderAvatar,
+    avatar: senderAvatar,
     role: senderUser.role,
   };
 
+  const receiverAvatar = toSafeAvatarRef(receiverDoc._id, receiverDoc.profilePicture || receiverDoc.avatar || '');
   const populatedMsg = {
     ...messageDoc.toObject(),
     sender: senderSummary,
@@ -150,8 +153,8 @@ async function createAndEmitMessage({ io, isUserOnline, senderUser, payload }) {
       _id: receiverDoc._id,
       name: receiverDoc.name,
       username: receiverDoc.username,
-      profilePicture: receiverDoc.profilePicture || receiverDoc.avatar || '',
-      avatar: receiverDoc.profilePicture || receiverDoc.avatar || '',
+      profilePicture: receiverAvatar,
+      avatar: receiverAvatar,
       role: receiverDoc.role,
     },
   };

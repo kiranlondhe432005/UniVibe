@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect, useCallback } from 'rea
 import axios from 'axios';
 import { DEFAULT_UNIVERSITY } from '../data/universities';
 import { getLocalDateStr, getEffectiveStreak, computeNextStreak } from '../utils/streak';
+import { clearAllSessionCaches } from '../utils/sessionCache';
 import { API_URL } from '../config/api';
 
 const AuthContext = createContext();
@@ -294,20 +295,7 @@ export const saveUserToDb = (userObj) => {
   safeSetStorage('uvUsersDb', JSON.stringify(db));
 };
 
-const defaultNotifications = [
-  {
-    id: 'n1',
-    type: 'system',
-    icon: 'school',
-    color: '#7C3AED',
-    bg: '#EDE9FE',
-    title: 'Welcome to UniVibe 🎓',
-    message: 'Your collegiate digital account is live. Explore verified lecture notes, solve CodeArena problems, and connect with peers.',
-    time: 'Just now',
-    read: false,
-    link: '/dashboard',
-  },
-];
+const defaultNotifications = [];
 
 export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => {
@@ -342,7 +330,9 @@ export function AuthProvider({ children }) {
 
   const [authChecking, setAuthChecking] = useState(() => {
     const savedToken = localStorage.getItem('uvToken');
-    return isTokenValid(savedToken);
+    const savedUser = localStorage.getItem('uvUser');
+    // Only block with full-screen spinner if we have a token but no cached user yet
+    return isTokenValid(savedToken) && !savedUser;
   });
   const [loading] = useState(false);
 
@@ -519,6 +509,9 @@ export function AuthProvider({ children }) {
     setToken(null);
     localStorage.removeItem('uvToken');
     localStorage.removeItem('uvUser');
+    localStorage.removeItem('uvNotesSource');
+    localStorage.removeItem('uvNotes');
+    clearAllSessionCaches();
     delete axios.defaults.headers.common['Authorization'];
   }, []);
 
@@ -540,7 +533,9 @@ export function AuthProvider({ children }) {
     }
 
     let cancelled = false;
-    setAuthChecking(true);
+    if (!localStorage.getItem('uvUser')) {
+      setAuthChecking(true);
+    }
     axios
       .get(`${API}/auth/me`)
       .then((r) => {
@@ -630,7 +625,15 @@ export function AuthProvider({ children }) {
 
     if (token && isTokenValid(token)) {
       try {
-        await axios.put(`${API}/users/profile`, safeProfileData);
+        const { data } = await axios.put(`${API}/users/profile`, safeProfileData);
+        if (data && data._id) {
+          setUser((prev) => {
+            const synced = { ...(prev || {}), ...data };
+            safeSetStorage('uvUser', JSON.stringify(synced));
+            saveUserToDb(synced);
+            return synced;
+          });
+        }
       } catch (e) {
         console.error('Profile sync error:', e);
       }

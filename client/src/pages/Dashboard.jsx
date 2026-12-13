@@ -3,126 +3,80 @@ import { Link } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import Topbar from '../components/Topbar';
 import { useAuth, API } from '../context/AuthContext';
+import { useSocket } from '../context/SocketContext';
 import { getEffectiveStreak } from '../utils/streak';
+import { getCachedServerNotes } from '../data/notesStore';
+import { getSessionNotes } from '../utils/sessionCache';
 import axios from 'axios';
-
-const fallbackNotes = [
-  {
-    _id: 'n1',
-    title: 'Data Structures & Algorithms Vault: Graph Algorithms & Dynamic Programming',
-    course: 'CS204',
-    university: 'Stanford University',
-    professor: 'Prof. Leiserson',
-    downloads: 4210,
-    rating: 4.9,
-    verified: true,
-  },
-  {
-    _id: 'n2',
-    title: 'Database Management Systems: B+ Trees, Indexing & Normalization Cheatsheet',
-    course: 'CS301',
-    university: 'Stanford University',
-    professor: 'Dr. Widom',
-    downloads: 2940,
-    rating: 4.8,
-    verified: true,
-  },
-  {
-    _id: 'n3',
-    title: 'Operating Systems: Concurrency, Semaphores & Virtual Memory Illustrated',
-    course: 'CS210',
-    university: 'UC Berkeley',
-    professor: 'Prof. Patterson',
-    downloads: 3820,
-    rating: 4.95,
-    verified: true,
-  },
-  {
-    _id: 'n4',
-    title: 'Machine Learning Fundamentals: Neural Networks, Backprop & Loss Functions',
-    course: 'AI102',
-    university: 'Stanford University',
-    professor: 'Prof. Ng',
-    downloads: 5100,
-    rating: 4.92,
-    verified: true,
-  },
-];
-
-const fallbackEvents = [
-  {
-    _id: 'e1',
-    title: 'HackMIT 2025: Flagship 36-Hour Hackathon',
-    date: new Date('2025-11-15'),
-    category: 'hackathon',
-    rsvps: ['u1', 'u2', 'u3', 'u4'],
-  },
-  {
-    _id: 'e2',
-    title: 'System Design & Scaling to 10M Users Workshop',
-    date: new Date('2025-10-28'),
-    category: 'workshop',
-    rsvps: ['u1', 'u2'],
-  },
-  {
-    _id: 'e3',
-    title: 'NullByte CTF: Collegiate Cyberdefense Championship',
-    date: new Date('2025-11-20'),
-    category: 'hackathon',
-    rsvps: ['u1', 'u3', 'u5'],
-  },
-];
-
-const fallbackDiscussions = [
-  {
-    _id: 'd1',
-    title: 'CS 2810: Midterm DP Trees revision tips & cheat sheets',
-    body: 'Compiled recursive memoization patterns and DAG visualization notes for the Friday exam.',
-    course: 'CS204',
-    author: { name: 'Priya Singh' },
-    createdAt: new Date(),
-    upvotes: ['1', '2', '3', '4', '5'],
-  },
-  {
-    _id: 'd2',
-    title: 'HackMIT 2025: Looking for 1 frontend dev with Three.js / React skills',
-    body: 'We already have backend + ML infrastructure ready on GCP. Aiming for the Web3 track!',
-    course: 'TEAM',
-    author: { name: 'Kevin Lin' },
-    createdAt: new Date(),
-    upvotes: ['1', '2', '3', '4'],
-  },
-  {
-    _id: 'd3',
-    title: 'Best study cafes around North Campus with reliable Wi-Fi & quiet corners',
-    body: 'Need spot recommendations that are open past 11 PM with solid espresso and plenty of wall outlets.',
-    course: 'CAMPUS',
-    author: { name: 'Sofia Torres' },
-    createdAt: new Date(),
-    upvotes: ['1', '2', '3'],
-  },
-];
 
 export default function Dashboard() {
   const { user } = useAuth();
-  const [notes, setNotes] = useState(fallbackNotes);
-  const [events, setEvents] = useState(fallbackEvents);
-  const [discussions, setDiscussions] = useState(fallbackDiscussions);
+  const { socket } = useSocket() || {};
+  const [notes, setNotes] = useState(() => {
+    const sess = getSessionNotes(user?._id);
+    if (sess?.notes?.length) return sess.notes.slice(0, 4);
+    return getCachedServerNotes().slice(0, 4);
+  });
+  const [events, setEvents] = useState([]);
+  const [discussions, setDiscussions] = useState([]);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     Promise.all([
-      axios.get(`${API}/notes?limit=4`).catch(() => ({ data: { notes: fallbackNotes } })),
-      axios.get(`${API}/events`).catch(() => ({ data: fallbackEvents })),
-      axios.get(`${API}/discussions`).catch(() => ({ data: fallbackDiscussions })),
+      axios.get(`${API}/notes?limit=4`).catch(() => null),
+      axios.get(`${API}/events`).catch(() => null),
+      axios.get(`${API}/discussions`).catch(() => null),
     ])
       .then(([n, e, d]) => {
-        if (n?.data?.notes?.length) setNotes(n.data.notes);
-        if (e?.data?.length) setEvents(e.data.slice(0, 3));
-        if (d?.data?.length) setDiscussions(d.data.slice(0, 3));
+        if (Array.isArray(n?.data?.notes)) setNotes(n.data.notes);
+        if (Array.isArray(e?.data)) setEvents(e.data.slice(0, 3));
+        if (Array.isArray(d?.data)) setDiscussions(d.data.slice(0, 3));
       })
       .catch(console.error);
   }, []);
+
+  useEffect(() => {
+    if (!socket) return;
+    const onNotePublished = ({ note } = {}) => {
+      if (!note?._id) return;
+      setNotes((prev) => [note, ...prev.filter((x) => String(x._id) !== String(note._id))].slice(0, 4));
+    };
+    const onNoteDeleted = ({ id } = {}) => {
+      if (!id) return;
+      setNotes((prev) => prev.filter((x) => String(x._id) !== String(id)));
+    };
+    const onEventCreated = (ev) => {
+      if (!ev?._id) return;
+      setEvents((prev) => [ev, ...prev.filter((x) => String(x._id) !== String(ev._id))].slice(0, 3));
+    };
+    const onEventRsvp = ({ eventId, rsvps } = {}) => {
+      if (!eventId || !Array.isArray(rsvps)) return;
+      setEvents((prev) => prev.map((ev) => (String(ev._id) === String(eventId) ? { ...ev, rsvps } : ev)));
+    };
+    const onDiscussionCreated = (disc) => {
+      if (!disc?._id) return;
+      setDiscussions((prev) => [disc, ...prev.filter((x) => String(x._id) !== String(disc._id))].slice(0, 3));
+    };
+    const onDiscussionUpvoted = ({ discussionId, upvotes } = {}) => {
+      if (!discussionId || !Array.isArray(upvotes)) return;
+      setDiscussions((prev) => prev.map((d) => (String(d._id) === String(discussionId) ? { ...d, upvotes } : d)));
+    };
+
+    socket.on('note:published', onNotePublished);
+    socket.on('note:deleted', onNoteDeleted);
+    socket.on('event:created', onEventCreated);
+    socket.on('event:rsvp', onEventRsvp);
+    socket.on('discussion:created', onDiscussionCreated);
+    socket.on('discussion:upvoted', onDiscussionUpvoted);
+    return () => {
+      socket.off('note:published', onNotePublished);
+      socket.off('note:deleted', onNoteDeleted);
+      socket.off('event:created', onEventCreated);
+      socket.off('event:rsvp', onEventRsvp);
+      socket.off('discussion:created', onDiscussionCreated);
+      socket.off('discussion:upvoted', onDiscussionUpvoted);
+    };
+  }, [socket]);
 
   const days = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
   const streak = getEffectiveStreak(user?.streak, user?.lastProblemSolvedDate);
@@ -296,7 +250,11 @@ export default function Dashboard() {
                     </Link>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
-                    {discussions.map((d) => (
+                    {discussions.length === 0 ? (
+                      <div className="card card-sm" style={{ padding: '1.25rem', textAlign: 'center', backgroundColor: '#FFFFFF', color: '#6B7280', fontSize: '0.8125rem' }}>
+                        No discussions yet. <Link to="/discussions" style={{ color: '#111827', fontWeight: 700, textDecoration: 'underline' }}>Start a topic</Link>.
+                      </div>
+                    ) : discussions.map((d) => (
                       <div key={d._id} className="card card-sm hover-lift" style={{ padding: '1rem', backgroundColor: '#FFFFFF' }}>
                         <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem' }}>
                           <div style={{ width: 38, height: 38, borderRadius: '50%', backgroundColor: '#F3F4F6', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.75rem', flexShrink: 0, color: '#111827', border: '1px solid #E5E7EB' }}>
@@ -332,7 +290,11 @@ export default function Dashboard() {
                     <Link to="/events" style={{ fontSize: '0.75rem', fontWeight: 700, color: '#111827' }}>View All</Link>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
-                    {events.map((ev) => (
+                    {events.length === 0 ? (
+                      <div className="card card-sm" style={{ padding: '1.25rem', textAlign: 'center', backgroundColor: '#FFFFFF', color: '#6B7280', fontSize: '0.8125rem' }}>
+                        No upcoming events yet. <Link to="/events" style={{ color: '#111827', fontWeight: 700, textDecoration: 'underline' }}>Host an event</Link>.
+                      </div>
+                    ) : events.map((ev) => (
                       <div key={ev._id} className="card card-sm hover-lift" style={{ padding: '0.875rem', display: 'flex', alignItems: 'center', gap: '0.875rem', backgroundColor: '#FFFFFF' }}>
                         <div style={{ width: 44, height: 44, borderRadius: '0.75rem', backgroundColor: '#FEF3C7', color: '#B45309', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                           <span className="material-symbols-outlined">event</span>
@@ -365,7 +327,11 @@ export default function Dashboard() {
                   <Link to="/notes" style={{ fontSize: '0.75rem', fontWeight: 700, color: '#111827' }}>Browse All</Link>
                 </div>
                 <div className="uv-grid-cards">
-                  {notes.map((note) => (
+                  {notes.length === 0 ? (
+                    <div className="card card-sm" style={{ gridColumn: '1 / -1', padding: '1.5rem', textAlign: 'center', backgroundColor: '#FFFFFF', color: '#6B7280', fontSize: '0.8125rem' }}>
+                      No uploaded notes yet. <Link to="/notes" style={{ color: '#111827', fontWeight: 700, textDecoration: 'underline' }}>Upload the first study guide</Link>.
+                    </div>
+                  ) : notes.map((note) => (
                     <div key={note._id} className="card card-sm hover-lift" style={{ padding: '1rem', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', backgroundColor: '#FFFFFF' }}>
                       <div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>

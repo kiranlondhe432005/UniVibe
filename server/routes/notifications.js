@@ -3,6 +3,7 @@ const router = express.Router();
 const mongoose = require('mongoose');
 const Notification = require('../models/Notification');
 const { protect } = require('../middleware/auth');
+const { toSafeAvatarRef } = require('../utils/userMedia');
 
 const ONE_HOUR_MS = 60 * 60 * 1000;
 
@@ -24,7 +25,18 @@ router.get('/', protect, async (req, res) => {
       .sort({ createdAt: -1 })
       .limit(50)
       .lean();
-    res.json(notifications);
+    const sanitized = notifications.map((n) => {
+      const senderId = n.sender?._id || n.sender;
+      const safeAvatar = toSafeAvatarRef(senderId, n.sender?.profilePicture || n.sender?.avatar || n.senderAvatar || '');
+      return {
+        ...n,
+        senderAvatar: safeAvatar,
+        ...(n.sender && typeof n.sender === 'object'
+          ? { sender: { ...n.sender, profilePicture: safeAvatar, avatar: safeAvatar } }
+          : {}),
+      };
+    });
+    res.json(sanitized);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

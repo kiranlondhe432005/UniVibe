@@ -777,6 +777,18 @@ export default function PdfAnnotationStudio({
     try {
       const firstMarkedPage = annotations[0]?.page || currentPage;
       const entry = canvasRegistry.current[firstMarkedPage];
+      const exportScaledJpeg = (sourceCanvas) => {
+        const maxW = 900;
+        const scale = Math.min(1, maxW / Math.max(1, sourceCanvas.width));
+        const out = document.createElement('canvas');
+        out.width = Math.max(1, Math.round(sourceCanvas.width * scale));
+        out.height = Math.max(1, Math.round(sourceCanvas.height * scale));
+        const octx = out.getContext('2d');
+        octx.fillStyle = '#FFFFFF';
+        octx.fillRect(0, 0, out.width, out.height);
+        octx.drawImage(sourceCanvas, 0, 0, out.width, out.height);
+        return out.toDataURL('image/jpeg', 0.68);
+      };
       if (entry?.pdf && entry?.ann) {
         const tmp = document.createElement('canvas');
         tmp.width = entry.pdf.width;
@@ -784,9 +796,9 @@ export default function PdfAnnotationStudio({
         const tctx = tmp.getContext('2d');
         tctx.drawImage(entry.pdf, 0, 0);
         tctx.drawImage(entry.ann, 0, 0);
-        previewUrl = tmp.toDataURL('image/png');
+        previewUrl = exportScaledJpeg(tmp);
       } else if (sheetCanvasRef.current) {
-        previewUrl = sheetCanvasRef.current.toDataURL('image/png');
+        previewUrl = exportScaledJpeg(sheetCanvasRef.current);
       }
     } catch (e) {}
 

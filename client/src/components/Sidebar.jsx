@@ -10,8 +10,9 @@ export default function Sidebar() {
   const { unreadChatCount } = useSocket() || {};
   const isTeacher = user?.role === 'teacher';
 
-  // Dynamic Pending Audits Count (auto-syncing across tabs & updates)
+  // Dynamic Pending Audits Count (auto-syncing for teachers without polling JSON.parse)
   const [pendingAuditCount, setPendingAuditCount] = useState(() => {
+    if (!isTeacher) return 0;
     try {
       return getPendingAuditNotes(getStoredNotes()).length;
     } catch (e) {
@@ -20,20 +21,22 @@ export default function Sidebar() {
   });
 
   useEffect(() => {
+    if (!isTeacher) return;
     const updateCount = () => {
       try {
         setPendingAuditCount(getPendingAuditNotes(getStoredNotes()).length);
       } catch (e) {}
     };
+    updateCount();
     window.addEventListener('storage', updateCount);
     window.addEventListener('focus', updateCount);
-    const interval = setInterval(updateCount, 1500);
+    window.addEventListener('uvNotesUpdated', updateCount);
     return () => {
       window.removeEventListener('storage', updateCount);
       window.removeEventListener('focus', updateCount);
-      clearInterval(interval);
+      window.removeEventListener('uvNotesUpdated', updateCount);
     };
-  }, []);
+  }, [isTeacher]);
 
   const navItems = [
     { label: 'Home', path: isTeacher ? '/teacher-dashboard' : '/dashboard', icon: 'home' },

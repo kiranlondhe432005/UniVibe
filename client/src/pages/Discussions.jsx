@@ -5,66 +5,6 @@ import { useAuth, API } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import axios from 'axios';
 
-const defaultDiscussions = [
-  {
-    _id: 'd1',
-    title: 'CS 2810: Midterm DP Trees revision tips & cheat sheets',
-    body: 'Compiled recursive memoization patterns and DAG visualization notes for the Friday midterm. What are the best resources for dynamic programming proofs?',
-    course: 'CS204',
-    category: 'Academic',
-    author: { name: 'Priya Singh', university: 'Stanford', role: 'student', verified: true },
-    upvotes: ['1', '2', '3', '4', '5'],
-    tags: ['DP', 'midterm', 'algorithms'],
-    createdAt: new Date(Date.now() - 3600000 * 3),
-    replies: [
-      { author: { name: 'Liam Kim' }, text: 'Does this cover DAGs with negative cycle detection?' },
-      { author: { name: 'Kiran Londhe' }, text: 'Check CLRS Chapter 15, page 362 has brilliant memoization breakdown.' },
-    ],
-  },
-  {
-    _id: 'd2',
-    title: 'HackMIT 2025: Looking for 1 frontend dev with Three.js / React skills',
-    body: 'We already have backend + ML infrastructure ready on GCP. Aiming for the Web3/Graphics track! Send a message if interested.',
-    course: 'TEAM',
-    category: 'Team Building',
-    author: { name: 'Kevin Lin', university: 'MIT', role: 'student', verified: true },
-    upvotes: ['1', '2', '3', '4', '5', '6'],
-    tags: ['hackathon', 'React', 'Three.js'],
-    createdAt: new Date(Date.now() - 3600000 * 6),
-    replies: [
-      { author: { name: 'Sofia Torres' }, text: 'Just sent my portfolio over DM! Have shipped 3 WebGL visualizers.' },
-    ],
-  },
-  {
-    _id: 'd3',
-    title: 'Best study cafes around North Campus with reliable Wi-Fi & quiet corners',
-    body: 'Need spot recommendations that are open past 11 PM with solid espresso and plenty of wall outlets.',
-    course: 'CAMPUS',
-    category: 'Campus Life',
-    author: { name: 'Devon Ray', university: 'UC Berkeley', role: 'student', verified: false },
-    upvotes: ['1', '2', '3', '4', '5', '6', '7'],
-    tags: ['campus', 'study', 'cafes'],
-    createdAt: new Date(Date.now() - 3600000 * 12),
-    replies: [
-      { author: { name: 'Priya Singh' }, text: 'The Foundry Cafe on 4th Ave has Gigabit fiber & quiet booths!' },
-    ],
-  },
-  {
-    _id: 'd4',
-    title: 'Tips for applying to TA positions for CS204 next semester',
-    body: 'I am a sophomore CS student with a 3.9 GPA. What is the application timeline and what do professors look for during TA interview rounds?',
-    course: 'CS204',
-    category: 'Career',
-    author: { name: 'Liam Kim', university: 'MIT', role: 'student', verified: false },
-    upvotes: ['1', '2', '3'],
-    tags: ['TA', 'career', 'advice'],
-    createdAt: new Date(Date.now() - 3600000 * 20),
-    replies: [
-      { author: { name: 'Prof. Arjun Mehta' }, text: 'We prioritize students who demonstrate clear explanations on office hour problems.' },
-    ],
-  },
-];
-
 export default function Discussions() {
   const { user, incrementStat } = useAuth();
   const { socket, openProfileModal } = useSocket();
@@ -96,7 +36,7 @@ export default function Discussions() {
       })
       .catch(() => {
         if (!cancelled) {
-          setDiscussions(defaultDiscussions);
+          setDiscussions([]);
         }
       })
       .finally(() => {

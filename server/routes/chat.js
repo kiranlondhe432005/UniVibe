@@ -6,6 +6,7 @@ const Follow = require('../models/Follow');
 const Conversation = require('../models/Conversation');
 const Message = require('../models/Message');
 const { protect } = require('../middleware/auth');
+const { toSafeAvatarRef } = require('../utils/userMedia');
 const {
   findOrCreateConversation,
   createAndEmitMessage,
@@ -16,12 +17,13 @@ const {
 const formatPeer = (u, isUserOnline) => {
   const obj = u.toObject ? u.toObject() : { ...u };
   const idStr = String(obj._id);
+  const avatarRef = toSafeAvatarRef(idStr, obj.profilePicture || obj.avatar || '');
   return {
     _id: obj._id,
     name: obj.name,
     username: obj.username || (obj.name || 'scholar').toLowerCase().replace(/[^a-z0-9_]/g, '_'),
-    profilePicture: obj.profilePicture || obj.avatar || '',
-    avatar: obj.profilePicture || obj.avatar || '',
+    profilePicture: avatarRef,
+    avatar: avatarRef,
     role: obj.role,
     university: obj.university || '',
     department: obj.department || '',
@@ -30,6 +32,22 @@ const formatPeer = (u, isUserOnline) => {
     lastSeen: obj.lastSeen || null,
   };
 };
+
+// GET /api/chat/unread-count - lightweight unread counter for navbar/socket badge
+router.get('/unread-count', protect, async (req, res) => {
+  try {
+    if (mongoose.connection.readyState !== 1) {
+      return res.json({ totalUnread: 0 });
+    }
+    const totalUnread = await Message.countDocuments({
+      receiverId: req.user._id,
+      readStatus: { $ne: 'read' },
+    });
+    res.json({ totalUnread });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
 
 // GET /api/chat/sidebar
 // Returns the authenticated user's Following list + existing conversations with last message, timestamp, unread count, and online status
@@ -43,28 +61,29 @@ router.get('/sidebar', protect, async (req, res) => {
     const currentIdStr = String(currentId);
     const isUserOnline = req.app.get('isUserOnline');
 
-    const [followEdges, conversations] = await Promise.all([
-      Follow.find({ followerId: currentId }).populate(
-        'followingId',
-        'name username profilePicture avatar role university department bio lastSeen'
-      ),
+    const [followEdges, conversations, unreadAgg] = await Promise.all([
+      Follow.find({ followerId: currentId })
+        .populate(
+          'followingId',
+          'name username profilePicture avatar role university department lastSeen'
+        )
+        .lean(),
       Conversation.find({ participants: currentId })
         .populate(
           'participants',
-          'name username profilePicture avatar role university department bio lastSeen'
+          'name username profilePicture avatar role university department lastSeen'
         )
-        .populate('lastMessage')
-        .sort({ lastMessageAt: -1, updatedAt: -1 }),
-    ]);
-
-    const unreadAgg = await Message.aggregate([
-      {
-        $match: {
-          receiverId: new mongoose.Types.ObjectId(currentIdStr),
-          readStatus: { $ne: 'read' },
+        .sort({ lastMessageAt: -1, updatedAt: -1 })
+        .lean(),
+      Message.aggregate([
+        {
+          $match: {
+            receiverId: new mongoose.Types.ObjectId(currentIdStr),
+            readStatus: { $ne: 'read' },
+          },
         },
-      },
-      { $group: { _id: '$conversationId', count: { $sum: 1 } } },
+        { $group: { _id: '$conversationId', count: { $sum: 1 } } },
+      ]),
     ]);
     const unreadMap = new Map(unreadAgg.map((r) => [String(r._id), r.count]));
 
@@ -102,7 +121,7 @@ router.get('/sidebar', protect, async (req, res) => {
         isFollowing: Boolean(existing?.isFollowing),
         hasConversation: hasMessages,
         conversationId: convIdStr,
-        lastMessageText: conv.lastMessageText || conv.lastMessage?.content || '',
+        lastMessageText: conv.lastMessageText || '',
         lastMessageAt: hasMessages ? conv.lastMessageAt || conv.updatedAt : null,
         unreadCount,
       });
@@ -128,9 +147,55 @@ router.get('/sidebar', protect, async (req, res) => {
       });
 
     const contacts = [...currentlyChatting, ...following];
-    const totalUnread = contacts.reduce((acc, c) => acc + (c.unreadCount || 0), 0);
+    let totalUnread = contacts.reduce((acc, c) => acc + (c.unreadCount || 0), 0);
 
-    res.json({ currentlyChatting, following, contacts, totalUnread });
+    let initialConversationId = null;
+    let initialMessages = null;
+    let initialHasMore = false;
+
+    if (req.query.includeFirstMessages === '1' && contacts.length > 0 && contacts[0].conversationId) {
+      initialConversationId = contacts[0].conversationId;
+      const msgLimit = 40;
+      const [rawMsgs, updated] = await Promise.all([
+        Message.find({ conversationId: initialConversationId })
+          .sort({ createdAt: -1 })
+          .limit(msgLimit + 1)
+          .lean(),
+        contacts[0].unreadCount > 0
+          ? Message.updateMany(
+              { conversationId: initialConversationId, receiverId: currentId, readStatus: { $ne: 'read' } },
+              { $set: { readStatus: 'read' } }
+            )
+          : Promise.resolve({ modifiedCount: 0 }),
+      ]);
+      initialHasMore = rawMsgs.length > msgLimit;
+      initialMessages = (initialHasMore ? rawMsgs.slice(0, msgLimit) : rawMsgs).reverse();
+      if (contacts[0].unreadCount > 0) {
+        totalUnread = Math.max(0, totalUnread - contacts[0].unreadCount);
+        contacts[0].unreadCount = 0;
+      }
+      if (updated.modifiedCount > 0) {
+        const io = req.app.get('io');
+        if (io && contacts[0].user?._id) {
+          const emitUser = typeof io.emitToUser === 'function'
+            ? io.emitToUser
+            : (uid, ev, data) => io.to(`user:${uid}`).emit(ev, data);
+          emitUser(String(contacts[0].user._id), 'chat:status_update', {
+            conversationId: String(initialConversationId),
+            readBy: currentIdStr,
+            readStatus: 'read',
+          });
+        }
+      }
+    }
+
+    res.json({
+      currentlyChatting,
+      following,
+      contacts,
+      totalUnread,
+      ...(initialConversationId ? { initialConversationId, initialMessages, initialHasMore } : {}),
+    });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -153,7 +218,8 @@ router.get('/search', protect, async (req, res) => {
       $or: [{ username: regex }, { name: regex }],
     })
       .select('name username profilePicture avatar role university department bio lastSeen')
-      .limit(15);
+      .limit(15)
+      .lean();
 
     res.json(users.map((u) => formatPeer(u, isUserOnline)));
   } catch (err) {
@@ -209,7 +275,7 @@ router.get('/conversations/:conversationId/messages', protect, async (req, res) 
       return res.status(400).json({ message: 'Invalid conversation ID' });
     }
 
-    const conv = await Conversation.findById(conversationId);
+    const conv = await Conversation.findById(conversationId).select('participants').lean();
     if (!conv) return res.status(404).json({ message: 'Conversation not found' });
 
     const currentIdStr = String(req.user._id);
@@ -217,11 +283,31 @@ router.get('/conversations/:conversationId/messages', protect, async (req, res) 
       return res.status(403).json({ message: 'Not authorized to access this conversation' });
     }
 
-    // Mark incoming unread messages as read
-    const updated = await Message.updateMany(
-      { conversationId, receiverId: req.user._id, readStatus: { $ne: 'read' } },
-      { $set: { readStatus: 'read' } }
-    );
+    const limitNum = Math.min(100, Math.max(1, Number(req.query.limit) || 40));
+    const msgQuery = { conversationId };
+    if (req.query.before) {
+      const beforeDate = new Date(req.query.before);
+      if (!Number.isNaN(beforeDate.getTime())) {
+        msgQuery.createdAt = { $lt: beforeDate };
+      }
+    }
+
+    // Load newest messages (paged) and mark incoming unread messages as read in parallel
+    const [rawMessages, updated] = await Promise.all([
+      Message.find(msgQuery)
+        .sort({ createdAt: -1 })
+        .limit(limitNum + 1)
+        .lean(),
+      req.query.before
+        ? Promise.resolve({ modifiedCount: 0 })
+        : Message.updateMany(
+            { conversationId, receiverId: req.user._id, readStatus: { $ne: 'read' } },
+            { $set: { readStatus: 'read' } }
+          ),
+    ]);
+
+    const hasMore = rawMessages.length > limitNum;
+    const messages = (hasMore ? rawMessages.slice(0, limitNum) : rawMessages).reverse();
 
     if (updated.modifiedCount > 0) {
       const io = req.app.get('io');
@@ -238,10 +324,9 @@ router.get('/conversations/:conversationId/messages', protect, async (req, res) 
       }
     }
 
-    const messages = await Message.find({ conversationId })
-      .sort({ createdAt: 1 })
-      .limit(200);
-
+    if (req.query.paginated === '1') {
+      return res.json({ messages, hasMore });
+    }
     res.json(messages);
   } catch (err) {
     res.status(500).json({ message: err.message });

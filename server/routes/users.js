@@ -2,12 +2,20 @@ const express = require('express');
 const router = express.Router();
 const mongoose = require('mongoose');
 const User = require('../models/User');
+const UserMedia = require('../models/UserMedia');
 const Follow = require('../models/Follow');
 const Note = require('../models/Note');
 const Notification = require('../models/Notification');
 const { authentication, protect } = require('../middleware/auth');
 const { fallbackUsers, findFallbackById } = require('../utils/fallbackUsers');
 const { computeNextStreak, getEffectiveStreak, getLocalDateStr } = require('../utils/streak');
+const {
+  parseImageDataUri,
+  storeUserMediaIfDataUri,
+  toSafeAvatarRef,
+  getCachedUserMedia,
+  setCachedUserMedia,
+} = require('../utils/userMedia');
 
 const pickPublicUser = (u, isUserOnline) => {
   const obj = u.toObject ? u.toObject() : { ...u };
@@ -25,9 +33,12 @@ const pickPublicUser = (u, isUserOnline) => {
     year: obj.year || '',
     classYear: obj.classYear || '',
     bio: obj.bio || '',
-    avatar: obj.profilePicture || obj.avatar || '',
-    profilePicture: obj.profilePicture || obj.avatar || '',
-    coverImage: obj.coverImage || '',
+    avatar: toSafeAvatarRef(idStr, obj.profilePicture || obj.avatar || ''),
+    profilePicture: toSafeAvatarRef(idStr, obj.profilePicture || obj.avatar || ''),
+    coverImage:
+      typeof obj.coverImage === 'string' && obj.coverImage.startsWith('data:') && obj.coverImage.length > 4096
+        ? `/api/users/${idStr}/cover`
+        : obj.coverImage || '',
     github: obj.github || '',
     linkedin: obj.linkedin || '',
     portfolio: obj.portfolio || '',
@@ -60,12 +71,14 @@ router.get('/leaderboard', authentication, async (req, res) => {
     const users = await User.find()
       .sort({ xp: -1 })
       .limit(20)
-      .select('name username university xp streak lastProblemSolvedDate role verified department problemsSolved notesUploaded cgpa avatar profilePicture followers');
-    const normalized = users.map((u) => {
-      const obj = u.toObject();
-      obj.streak = getEffectiveStreak(obj.streak, obj.lastProblemSolvedDate);
-      return obj;
-    });
+      .select('name username university xp streak lastProblemSolvedDate role verified department problemsSolved notesUploaded cgpa avatar profilePicture followers')
+      .lean();
+    const normalized = users.map((obj) => ({
+      ...obj,
+      avatar: toSafeAvatarRef(obj._id, obj.profilePicture || obj.avatar || ''),
+      profilePicture: toSafeAvatarRef(obj._id, obj.profilePicture || obj.avatar || ''),
+      streak: getEffectiveStreak(obj.streak, obj.lastProblemSolvedDate),
+    }));
     res.json(normalized);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -155,8 +168,9 @@ router.get('/following', protect, async (req, res) => {
       .sort({ createdAt: -1 })
       .populate(
         'followingId',
-        'name username email role university school department year designation bio avatar profilePicture followers following xp verified lastSeen'
-      );
+        'name username email role university department avatar profilePicture followers following xp verified lastSeen'
+      )
+      .lean();
 
     let list = edges
       .map((e) => e.followingId)
@@ -165,9 +179,9 @@ router.get('/following', protect, async (req, res) => {
 
     // Backfill check if Follow collection was empty but User.followingIds had legacy entries
     if (list.length === 0 && Array.isArray(req.user.followingIds) && req.user.followingIds.length > 0) {
-      const legacyUsers = await User.find({ _id: { $in: req.user.followingIds } }).select(
-        'name username email role university school department year designation bio avatar profilePicture followers following xp verified lastSeen'
-      );
+      const legacyUsers = await User.find({ _id: { $in: req.user.followingIds } })
+        .select('name username email role university department avatar profilePicture followers following xp verified lastSeen')
+        .lean();
       list = legacyUsers.map((u) => pickPublicUser(u, isUserOnline));
     }
 
@@ -194,8 +208,9 @@ router.get('/followers', protect, async (req, res) => {
       .sort({ createdAt: -1 })
       .populate(
         'followerId',
-        'name username email role university school department year designation bio avatar profilePicture followers following xp verified lastSeen'
-      );
+        'name username email role university department avatar profilePicture followers following xp verified lastSeen'
+      )
+      .lean();
 
     const list = edges
       .map((e) => e.followerId)
@@ -366,7 +381,7 @@ router.post('/follow/:id', protect, async (req, res) => {
       ]);
     } else {
       const notifId = new mongoose.Types.ObjectId();
-      const senderAvatar = currentUser.profilePicture || currentUser.avatar || '';
+      const senderAvatar = toSafeAvatarRef(currentUser._id, currentUser.profilePicture || currentUser.avatar || '');
       const senderUsername =
         currentUser.username || (currentUser.name || 'scholar').toLowerCase().replace(/[^a-z0-9_]/g, '_');
 
@@ -426,8 +441,8 @@ router.post('/follow/:id', protect, async (req, res) => {
             _id: currentUser._id,
             name: currentUser.name,
             username: currentUser.username,
-            profilePicture: currentUser.profilePicture || currentUser.avatar || '',
-            avatar: currentUser.profilePicture || currentUser.avatar || '',
+            profilePicture: createdNotificationPayload.senderAvatar,
+            avatar: createdNotificationPayload.senderAvatar,
             role: currentUser.role,
           },
         });
@@ -535,11 +550,22 @@ router.put('/profile', authentication, async (req, res) => {
       return res.json({ ...req.user, ...updates });
     }
 
+    if (updates.coverImage !== undefined) {
+      updates.coverImage = await storeUserMediaIfDataUri(req.user._id, 'cover', updates.coverImage);
+    }
+    if (updates.profilePicture !== undefined) {
+      const storedAvatarUrl = await storeUserMediaIfDataUri(req.user._id, 'avatar', updates.profilePicture);
+      updates.profilePicture = storedAvatarUrl;
+      updates.avatar = storedAvatarUrl;
+    }
+
     const user = await User.findByIdAndUpdate(
       req.user._id,
       { $set: updates },
       { new: true }
-    ).select('-password');
+    )
+      .select('-password')
+      .lean();
 
     res.json(user);
   } catch (err) {
@@ -594,11 +620,69 @@ router.get('/teachers', protect, async (req, res) => {
       .limit(50)
       .lean();
 
-    res.json(teachers);
+    res.json(
+      teachers.map((t) => ({
+        ...t,
+        profilePicture: toSafeAvatarRef(t._id, t.profilePicture || t.avatar || ''),
+        avatar: toSafeAvatarRef(t._id, t.profilePicture || t.avatar || ''),
+      }))
+    );
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 });
+
+// Serve cached avatar / cover binary without bloating User JSON documents
+async function serveUserMedia(req, res, kind) {
+  try {
+    const targetId = String(req.params.id || '');
+    if (mongoose.connection.readyState !== 1 || !mongoose.Types.ObjectId.isValid(targetId)) {
+      return res.status(404).end();
+    }
+
+    const cached = getCachedUserMedia(targetId, kind);
+    if (cached?.buffer) {
+      res.setHeader('Content-Type', cached.contentType || 'image/jpeg');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.send(cached.buffer);
+    }
+
+    const media = await UserMedia.findOne({ userId: targetId, kind })
+      .select('contentType data updatedAt')
+      .lean();
+    if (media?.data) {
+      const buf = Buffer.isBuffer(media.data) ? media.data : Buffer.from(media.data.buffer || media.data);
+      const contentType = media.contentType || 'image/jpeg';
+      setCachedUserMedia(targetId, kind, { contentType, buffer: buf });
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.send(buf);
+    }
+
+    // Legacy fallback if base64 is still directly on the User document
+    const fieldSel = kind === 'cover' ? 'coverImage' : 'profilePicture avatar';
+    const userDoc = await User.findById(targetId).select(fieldSel).lean();
+    if (!userDoc) return res.status(404).end();
+
+    const raw = kind === 'cover' ? userDoc.coverImage : (userDoc.profilePicture || userDoc.avatar);
+    const parsed = parseImageDataUri(raw);
+    if (parsed) {
+      setCachedUserMedia(targetId, kind, parsed);
+      res.setHeader('Content-Type', parsed.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.send(parsed.buffer);
+    }
+    if (raw && /^https?:\/\//i.test(raw)) {
+      return res.redirect(raw);
+    }
+    return res.status(404).end();
+  } catch {
+    return res.status(404).end();
+  }
+}
+
+router.get('/:id/avatar', (req, res) => serveUserMedia(req, res, 'avatar'));
+router.get('/:id/cover', (req, res) => serveUserMedia(req, res, 'cover'));
 
 // Get user profile by ID (Read-only peer profile view / popup data)
 router.get('/:id', authentication, async (req, res) => {
@@ -619,7 +703,7 @@ router.get('/:id', authentication, async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    const user = await User.findById(targetId).select('-password');
+    const user = await User.findById(targetId).select('-password').lean();
     if (!user) return res.status(404).json({ message: 'User not found' });
 
     const isOwn = req.user?._id && String(req.user._id) === targetId;

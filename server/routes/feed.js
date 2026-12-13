@@ -7,6 +7,7 @@ const multer = require('multer');
 const FeedPost = require('../models/FeedPost');
 const User = require('../models/User');
 const { authentication, protect } = require('../middleware/auth');
+const { toSafeAvatarRef } = require('../utils/userMedia');
 
 const feedUploadDir = path.join(__dirname, '..', 'uploads', 'feed');
 if (!fs.existsSync(feedUploadDir)) {
@@ -58,7 +59,15 @@ router.get('/', authentication, async (req, res) => {
     const posts = await FeedPost.find()
       .populate('author', 'name username university role department profilePicture avatar')
       .sort({ createdAt: -1 })
-      .limit(50);
+      .limit(50)
+      .lean();
+    posts.forEach((p) => {
+      if (p.author?._id) {
+        const pic = toSafeAvatarRef(p.author._id, p.author.profilePicture || p.author.avatar || '');
+        p.author.profilePicture = pic;
+        p.author.avatar = pic;
+      }
+    });
     res.json(posts);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -135,7 +144,18 @@ router.post('/', protect, upload.single('image'), async (req, res) => {
     });
 
     await post.populate('author', 'name username university role department profilePicture avatar');
-    res.status(201).json(post);
+    const postObj = post.toObject();
+    if (postObj.author?._id) {
+      const pic = toSafeAvatarRef(postObj.author._id, postObj.author.profilePicture || postObj.author.avatar || '');
+      postObj.author.profilePicture = pic;
+      postObj.author.avatar = pic;
+    }
+    const io = req.app.get('io');
+    if (io) {
+      const emitAll = typeof io.emitBroadcast === 'function' ? io.emitBroadcast : (e, d) => io.emit(e, d);
+      emitAll('feed:created', postObj);
+    }
+    res.status(201).json(postObj);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -165,6 +185,16 @@ router.post('/:id/like', protect, async (req, res) => {
       post.likes.push(req.user._id);
     }
     await post.save();
+    const io = req.app.get('io');
+    if (io) {
+      const emitAll = typeof io.emitBroadcast === 'function' ? io.emitBroadcast : (e, d) => io.emit(e, d);
+      emitAll('feed:liked', {
+        postId: String(post._id),
+        userId: String(req.user._id),
+        likesCount: post.likes.length,
+        liked: idx === -1,
+      });
+    }
     res.json({ likes: post.likes.length, liked: idx === -1 });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -204,7 +234,17 @@ router.post('/:id/comment', protect, async (req, res) => {
     };
     post.comments.push(comment);
     await post.save();
-    res.status(201).json(post.comments[post.comments.length - 1]);
+    const savedComment = post.comments[post.comments.length - 1];
+    const io = req.app.get('io');
+    if (io) {
+      const emitAll = typeof io.emitBroadcast === 'function' ? io.emitBroadcast : (e, d) => io.emit(e, d);
+      emitAll('feed:commented', {
+        postId: String(post._id),
+        comment: savedComment,
+        commentsCount: post.comments.length,
+      });
+    }
+    res.status(201).json(savedComment);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -231,6 +271,11 @@ router.delete('/:id', protect, async (req, res) => {
       return res.status(403).json({ message: 'Not authorized to delete this post' });
     }
     await FeedPost.findByIdAndDelete(req.params.id);
+    const io = req.app.get('io');
+    if (io) {
+      const emitAll = typeof io.emitBroadcast === 'function' ? io.emitBroadcast : (e, d) => io.emit(e, d);
+      emitAll('feed:deleted', { postId: String(req.params.id) });
+    }
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ message: err.message });

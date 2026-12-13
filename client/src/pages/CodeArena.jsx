@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Sidebar from '../components/Sidebar';
 import Topbar from '../components/Topbar';
 import { useAuth, API } from '../context/AuthContext';
@@ -21,7 +21,29 @@ export default function CodeArena() {
   const [search, setSearch] = useState('');
   const [selectedTopic, setSelectedTopic] = useState('All');
   const [showRankModal, setShowRankModal] = useState(false);
+  const [leaderboard, setLeaderboard] = useState([]);
+  const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
+
+  useEffect(() => {
+    if (!showRankModal) return;
+    let cancelled = false;
+    setLoadingLeaderboard(true);
+    axios
+      .get(`${API}/users/leaderboard`)
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.data)) {
+          setLeaderboard(res.data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingLeaderboard(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showRankModal]);
 
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -588,43 +610,48 @@ export default function CodeArena() {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginBottom: '1.5rem' }}>
-              {[
-                { rank: '#1', name: 'Alex Rivera', xp: '5,210 XP', solved: '24 solved', dept: 'CS Masters' },
-                { rank: '#2', name: 'Elena Rostova', xp: '4,890 XP', solved: '22 solved', dept: 'EE' },
-                { rank: user?.xp ? `#${Math.max(1, 100 - Math.floor((user.xp || 0) / 40))}` : '#--', name: `${user?.name || 'You'} (You)`, xp: `${user?.xp || 0} XP`, solved: `${user?.problemsSolved || 0} solved`, you: true },
-                { rank: '#15', name: 'Priya Singh', xp: '3,780 XP', solved: '18 solved', dept: 'Data Science' },
-                { rank: '#16', name: 'Liam Chen', xp: '3,620 XP', solved: '16 solved', dept: 'Symbolic Systems' },
-              ].map((row) => (
+              {loadingLeaderboard ? (
+                <div style={{ padding: '1.5rem', textAlign: 'center', fontSize: '0.8125rem', color: '#6B7280' }}>
+                  Loading live rankings...
+                </div>
+              ) : leaderboard.length === 0 ? (
+                <div style={{ padding: '1.5rem', textAlign: 'center', fontSize: '0.8125rem', color: '#6B7280' }}>
+                  No live rankings available yet.
+                </div>
+              ) : leaderboard.map((row, idx) => {
+                const isYou = user?._id && String(row._id) === String(user._id);
+                return (
                 <div
-                  key={row.rank + row.name}
+                  key={row._id || idx}
                   style={{
                     padding: '0.75rem 1rem',
                     borderRadius: '0.5rem',
-                    backgroundColor: row.you ? '#FEF3C7' : '#F9FAFB',
+                    backgroundColor: isYou ? '#FEF3C7' : '#F9FAFB',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    border: row.you ? '1px solid #F59E0B' : '1px solid #E5E7EB',
+                    border: isYou ? '1px solid #F59E0B' : '1px solid #E5E7EB',
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                    <span style={{ fontWeight: 800, fontSize: '0.875rem', width: 32, color: row.you ? '#B45309' : '#111827' }}>
-                      {row.rank}
+                    <span style={{ fontWeight: 800, fontSize: '0.875rem', width: 32, color: isYou ? '#B45309' : '#111827' }}>
+                      #{idx + 1}
                     </span>
                     <div>
                       <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#111827' }}>
-                        {row.name}
+                        {row.name}{isYou ? ' (You)' : ''}
                       </div>
                       <div style={{ fontSize: '0.6875rem', color: '#6B7280' }}>
-                        {row.solved}
+                        {row.problemsSolved || 0} solved • {row.department || row.university || 'UniVibe'}
                       </div>
                     </div>
                   </div>
                   <span style={{ fontWeight: 800, fontSize: '0.8125rem', color: '#111827' }}>
-                    {row.xp}
+                    {row.xp || 0} XP
                   </span>
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             <button onClick={() => setShowRankModal(false)} className="btn btn-secondary" style={{ width: '100%' }}>

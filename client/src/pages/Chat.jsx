@@ -6,6 +6,14 @@ import Topbar from '../components/Topbar';
 import { useAuth, API } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { resolveBackendUrl } from '../config/api';
+import {
+  getSessionChatSidebar,
+  setSessionChatSidebar,
+  getSessionLastChat,
+  setSessionLastChat,
+  getSessionChatMessages,
+  setSessionChatMessages,
+} from '../utils/sessionCache';
 
 function formatMessageTime(iso) {
   if (!iso) return '';
@@ -46,6 +54,7 @@ export default function Chat() {
     socket,
     connected,
     isUserOnline,
+    setUnreadChatCount,
     refreshUnreadChatCount,
     setActiveChatPeerId,
     openProfileModal,
@@ -54,17 +63,23 @@ export default function Chat() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const [currentlyChatting, setCurrentlyChatting] = useState([]);
-  const [followingContacts, setFollowingContacts] = useState([]);
-  const [contacts, setContacts] = useState([]);
-  const [loadingContacts, setLoadingContacts] = useState(true);
+  const cachedSidebar = getSessionChatSidebar(user?._id);
+  const cachedLast = getSessionLastChat(user?._id);
+  const cachedMsgs = cachedLast?.convId ? getSessionChatMessages(user?._id, cachedLast.convId) : null;
+
+  const [currentlyChatting, setCurrentlyChatting] = useState(() => cachedSidebar?.currentlyChatting || []);
+  const [followingContacts, setFollowingContacts] = useState(() => cachedSidebar?.following || []);
+  const [contacts, setContacts] = useState(() => cachedSidebar?.contacts || []);
+  const [loadingContacts, setLoadingContacts] = useState(() => !cachedSidebar);
   const [search, setSearch] = useState('');
   const [usernameSearchResults, setUsernameSearchResults] = useState([]);
   const [searchingUsers, setSearchingUsers] = useState(false);
 
-  const [activePeer, setActivePeer] = useState(null);
-  const [activeConvId, setActiveConvId] = useState(null);
-  const [messages, setMessages] = useState([]);
+  const [activePeer, setActivePeer] = useState(() => (!searchParams.get('userId') && cachedLast?.peer ? cachedLast.peer : null));
+  const [activeConvId, setActiveConvId] = useState(() => (!searchParams.get('userId') && cachedLast?.convId ? cachedLast.convId : null));
+  const [messages, setMessages] = useState(() => (!searchParams.get('userId') && cachedMsgs?.messages ? cachedMsgs.messages : []));
+  const [hasMoreMessages, setHasMoreMessages] = useState(() => Boolean(!searchParams.get('userId') && cachedMsgs?.hasMore));
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [inputMsg, setInputMsg] = useState('');
   const [sending, setSending] = useState(false);
@@ -81,6 +96,11 @@ export default function Chat() {
   const activeConvIdRef = useRef(null);
   const activePeerRef = useRef(null);
   const contactsRef = useRef([]);
+  const socketRef = useRef(null);
+
+  useEffect(() => {
+    socketRef.current = socket;
+  }, [socket]);
 
   useEffect(() => {
     contactsRef.current = contacts;
@@ -101,29 +121,62 @@ export default function Chat() {
     };
   }, [setActiveChatPeerId]);
 
+  useEffect(() => {
+    if (!loadingContacts && user?._id) {
+      setSessionChatSidebar(user._id, {
+        currentlyChatting,
+        following: followingContacts,
+        contacts,
+      });
+    }
+  }, [loadingContacts, user?._id, currentlyChatting, followingContacts, contacts]);
+
+  useEffect(() => {
+    if (user?._id && activeConvId && !loadingMessages) {
+      setSessionChatMessages(user._id, activeConvId, messages, hasMoreMessages);
+    }
+  }, [user?._id, activeConvId, messages, hasMoreMessages, loadingMessages]);
+
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, []);
 
-  const loadSidebar = useCallback(async () => {
+  const loadSidebar = useCallback(async ({ includeFirstMessages = false } = {}) => {
     try {
-      const { data } = await axios.get(`${API}/chat/sidebar`);
+      const { data } = await axios.get(`${API}/chat/sidebar`, {
+        params: includeFirstMessages ? { includeFirstMessages: '1' } : undefined,
+      });
       const activeList = Array.isArray(data?.currentlyChatting) ? data.currentlyChatting : [];
       const followList = Array.isArray(data?.following) ? data.following : [];
       const merged = Array.isArray(data?.contacts) ? data.contacts : [...activeList, ...followList];
       setCurrentlyChatting(activeList);
       setFollowingContacts(followList);
       setContacts(merged);
-      return merged;
+      setSessionChatSidebar(user?._id, {
+        currentlyChatting: activeList,
+        following: followList,
+        contacts: merged,
+      });
+      if (typeof data?.totalUnread === 'number') {
+        setUnreadChatCount?.(data.totalUnread);
+      }
+      return {
+        contacts: merged,
+        initialConversationId: data?.initialConversationId || null,
+        initialMessages: Array.isArray(data?.initialMessages) ? data.initialMessages : null,
+        initialHasMore: Boolean(data?.initialHasMore),
+      };
     } catch {
-      setCurrentlyChatting([]);
-      setFollowingContacts([]);
-      setContacts([]);
+      if (!getSessionChatSidebar(user?._id)) {
+        setCurrentlyChatting([]);
+        setFollowingContacts([]);
+        setContacts([]);
+      }
     } finally {
       setLoadingContacts(false);
     }
-    return [];
-  }, []);
+    return { contacts: [], initialConversationId: null, initialMessages: null, initialHasMore: false };
+  }, [user?._id, setUnreadChatCount]);
 
   const promoteContactToTop = useCallback((peerId, conversationId, previewText, messageTime) => {
     const pid = String(peerId);
@@ -149,7 +202,7 @@ export default function Chat() {
   }, []);
 
   const openConversationWithPeer = useCallback(
-    async (peerUser, knownConvId = null) => {
+    async (peerUser, knownConvId = null, preloaded = null) => {
       if (!peerUser?._id) return;
       setChatError('');
       setEditingMessageId(null);
@@ -172,6 +225,8 @@ export default function Chat() {
       }
 
       setActiveConvId(convId);
+      setSessionLastChat(user?._id, peerUser, convId);
+
       const clearUnread = (prev) =>
         prev.map((c) =>
           String(c.user._id) === String(peerUser._id)
@@ -183,33 +238,85 @@ export default function Chat() {
       setContacts(clearUnread);
 
       if (convId) {
-        setLoadingMessages(true);
-        try {
-          const { data } = await axios.get(`${API}/chat/conversations/${convId}/messages`);
-          setMessages(Array.isArray(data) ? data : []);
-          if (socket) {
-            socket.emit('chat:join', { conversationId: convId });
-            socket.emit('chat:read', { conversationId: convId, senderId: String(peerUser._id) });
+        if (preloaded && Array.isArray(preloaded.messages)) {
+          setMessages(preloaded.messages);
+          setHasMoreMessages(Boolean(preloaded.hasMore));
+          setLoadingMessages(false);
+          setSessionChatMessages(user?._id, convId, preloaded.messages, Boolean(preloaded.hasMore));
+          if (socketRef.current) {
+            socketRef.current.emit('chat:join', { conversationId: convId });
           }
-          refreshUnreadChatCount();
+          setTimeout(scrollToBottom, 50);
+          return;
+        }
+
+        const cached = getSessionChatMessages(user?._id, convId);
+        if (cached && Array.isArray(cached.messages)) {
+          setMessages(cached.messages);
+          setHasMoreMessages(Boolean(cached.hasMore));
+          setLoadingMessages(false);
+          setTimeout(scrollToBottom, 30);
+        } else {
+          setLoadingMessages(true);
+        }
+
+        try {
+          const { data } = await axios.get(`${API}/chat/conversations/${convId}/messages`, {
+            params: { paginated: '1', limit: 40 },
+          });
+          const loadedMsgs = Array.isArray(data?.messages) ? data.messages : Array.isArray(data) ? data : [];
+          const more = Boolean(data?.hasMore);
+          setMessages(loadedMsgs);
+          setHasMoreMessages(more);
+          setSessionChatMessages(user?._id, convId, loadedMsgs, more);
+          if (socketRef.current) {
+            socketRef.current.emit('chat:join', { conversationId: convId });
+          }
         } catch (err) {
-          setChatError(err?.response?.data?.message || 'Unable to load chat history.');
+          if (!cached) {
+            setChatError(err?.response?.data?.message || 'Unable to load chat history.');
+          }
         } finally {
           setLoadingMessages(false);
           setTimeout(scrollToBottom, 50);
         }
       }
     },
-    [socket, refreshUnreadChatCount, scrollToBottom]
+    [user?._id, scrollToBottom]
   );
+
+  const loadOlderMessages = async () => {
+    if (!activeConvId || loadingOlderMessages || !hasMoreMessages || messages.length === 0) return;
+    const oldest = messages[0];
+    if (!oldest?.createdAt) return;
+    setLoadingOlderMessages(true);
+    try {
+      const { data } = await axios.get(`${API}/chat/conversations/${activeConvId}/messages`, {
+        params: { paginated: '1', limit: 40, before: oldest.createdAt },
+      });
+      const olderMsgs = Array.isArray(data?.messages) ? data.messages : Array.isArray(data) ? data : [];
+      const more = Boolean(data?.hasMore);
+      setHasMoreMessages(more);
+      setMessages((prev) => {
+        const seen = new Set(prev.map((m) => String(m._id)));
+        return [...olderMsgs.filter((m) => !seen.has(String(m._id))), ...prev];
+      });
+    } catch {}
+    finally {
+      setLoadingOlderMessages(false);
+    }
+  };
 
   const requestedUserId = searchParams.get('userId');
 
-  // Initial load + handle ?userId= param (even when already on /chat)
+  // Initial load + handle ?userId= param (instant from session cache, single round-trip on cold start)
   useEffect(() => {
     let mounted = true;
     const init = async () => {
-      const list = await loadSidebar();
+      const hasSessionCache = Boolean(getSessionChatSidebar(user?._id));
+      const shouldIncludeFirst = !requestedUserId && !hasSessionCache && window.innerWidth > 860;
+      const result = await loadSidebar({ includeFirstMessages: shouldIncludeFirst });
+      const list = result?.contacts || [];
       if (!mounted) return;
       if (requestedUserId) {
         const match = list.find((c) => String(c.user._id) === String(requestedUserId));
@@ -227,15 +334,30 @@ export default function Chat() {
           } catch {}
         }
         setSearchParams({}, { replace: true });
-      } else if (list.length > 0 && !activePeerRef.current && window.innerWidth > 860) {
-        await openConversationWithPeer(list[0].user, list[0].conversationId);
+      } else if (list.length > 0 && window.innerWidth > 860) {
+        const currentActive = activePeerRef.current;
+        const target = currentActive
+          ? list.find((c) => String(c.user._id) === String(currentActive._id)) || list[0]
+          : list[0];
+        if (
+          result.initialConversationId &&
+          String(result.initialConversationId) === String(target.conversationId) &&
+          Array.isArray(result.initialMessages)
+        ) {
+          await openConversationWithPeer(target.user, target.conversationId, {
+            messages: result.initialMessages,
+            hasMore: result.initialHasMore,
+          });
+        } else {
+          await openConversationWithPeer(target.user, target.conversationId);
+        }
       }
     };
     init();
     return () => {
       mounted = false;
     };
-  }, [loadSidebar, openConversationWithPeer, requestedUserId, setSearchParams]);
+  }, [user?._id, loadSidebar, openConversationWithPeer, requestedUserId, setSearchParams]);
 
   // Search registered UniVibe users by username
   useEffect(() => {
@@ -383,11 +505,16 @@ export default function Chat() {
       refreshUnreadChatCount();
     };
 
+    const handleFollowUpdated = () => {
+      loadSidebar();
+    };
+
     socket.on('chat:message', handleIncomingMessage);
     socket.on('chat:typing', handleTyping);
     socket.on('chat:status_update', handleStatusUpdate);
     socket.on('chat:message_edited', handleMessageEdited);
     socket.on('chat:message_deleted', handleMessageDeleted);
+    socket.on('follow:updated', handleFollowUpdated);
 
     return () => {
       socket.off('chat:message', handleIncomingMessage);
@@ -395,6 +522,7 @@ export default function Chat() {
       socket.off('chat:status_update', handleStatusUpdate);
       socket.off('chat:message_edited', handleMessageEdited);
       socket.off('chat:message_deleted', handleMessageDeleted);
+      socket.off('follow:updated', handleFollowUpdated);
     };
   }, [socket, user?._id, loadSidebar, promoteContactToTop, refreshUnreadChatCount, scrollToBottom]);
 
@@ -1068,7 +1196,21 @@ export default function Chat() {
                         No messages with <strong>{activePeer.name}</strong> yet. Say hello!
                       </div>
                     ) : (
-                      messages.map((m, idx) => {
+                      <>
+                        {hasMoreMessages && (
+                          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '0.25rem' }}>
+                            <button
+                              type="button"
+                              onClick={loadOlderMessages}
+                              disabled={loadingOlderMessages}
+                              className="btn btn-secondary btn-press"
+                              style={{ fontSize: '0.75rem', padding: '0.35rem 0.85rem' }}
+                            >
+                              {loadingOlderMessages ? 'Loading older messages...' : 'Load older messages'}
+                            </button>
+                          </div>
+                        )}
+                        {messages.map((m, idx) => {
                         const isMe = String(m.senderId) === String(user?._id);
                         const isShared = m.messageType === 'shared_post' && m.sharedPost;
                         const sp = m.sharedPost;
@@ -1293,7 +1435,8 @@ export default function Chat() {
                             </div>
                           </div>
                         );
-                      })
+                      })}
+                      </>
                     )}
                     <div ref={messagesEndRef} />
                   </div>

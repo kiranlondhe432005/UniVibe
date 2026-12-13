@@ -128,7 +128,7 @@ export function SocketProvider({ children }) {
   const refreshUnreadChatCount = useCallback(async () => {
     if (!token || !isAuthenticated) return;
     try {
-      const { data } = await axios.get(`${API}/chat/sidebar`);
+      const { data } = await axios.get(`${API}/chat/unread-count`);
       if (typeof data?.totalUnread === 'number') {
         setUnreadChatCount(data.totalUnread);
       }
@@ -549,6 +549,7 @@ export function SocketProvider({ children }) {
         onlineUserIds,
         isUserOnline,
         unreadChatCount,
+        setUnreadChatCount,
         refreshUnreadChatCount,
         setActiveChatPeerId,
         liveNotifToasts,

@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const Follow = require('../models/Follow');
@@ -11,6 +12,7 @@ const {
   verifyFallbackPassword,
 } = require('../utils/fallbackUsers');
 const { getEffectiveStreak, getLocalDateStr } = require('../utils/streak');
+const { toSafeAvatarRef } = require('../utils/userMedia');
 
 const JWT_EXPIRY = process.env.JWT_EXPIRES_IN || '30d'; // 1 month expiry
 
@@ -40,9 +42,12 @@ const formatUserResponse = (user) => ({
   gender: user.gender || '',
   verificationDocName: user.verificationDocName || '',
   bio: user.bio || '',
-  avatar: user.profilePicture || user.avatar || '',
-  profilePicture: user.profilePicture || user.avatar || '',
-  coverImage: user.coverImage || '',
+  avatar: toSafeAvatarRef(user._id, user.profilePicture || user.avatar || ''),
+  profilePicture: toSafeAvatarRef(user._id, user.profilePicture || user.avatar || ''),
+  coverImage:
+    typeof user.coverImage === 'string' && user.coverImage.startsWith('data:') && user.coverImage.length > 4096
+      ? `/api/users/${user._id}/cover`
+      : user.coverImage || '',
   github: user.github || '',
   linkedin: user.linkedin || '',
   portfolio: user.portfolio || '',
@@ -84,8 +89,8 @@ const generateUniqueUsername = async (name, email) => {
 const syncUserFollowCounts = async (user) => {
   if (mongoose.connection.readyState !== 1 || !user?._id) return user;
   const [followersEdges, followingEdges] = await Promise.all([
-    Follow.find({ followingId: user._id }).select('followerId'),
-    Follow.find({ followerId: user._id }).select('followingId'),
+    Follow.find({ followingId: user._id }).select('followerId').lean(),
+    Follow.find({ followerId: user._id }).select('followingId').lean(),
   ]);
   // Preserve legacy followerIds/followingIds if Follow collection hasn't been backfilled yet
   if (followersEdges.length > 0 || followingEdges.length > 0) {
@@ -217,17 +222,18 @@ router.post('/login', async (req, res) => {
 
     let user = null;
     if (mongoose.connection.readyState === 1) {
-      user = await User.findOne({ email: cleanEmail });
-      if (!user || !(await user.matchPassword(password))) {
+      user = await User.findOne({ email: cleanEmail }).lean();
+      if (!user || !(await bcrypt.compare(password, user.password))) {
         return res.status(401).json({ message: 'Invalid credentials or account not registered' });
       }
-      user.lastActive = Date.now();
       const effectiveStreak = getEffectiveStreak(user.streak, user.lastProblemSolvedDate);
+      const setFields = { lastActive: Date.now() };
       if (effectiveStreak !== user.streak) {
         user.streak = effectiveStreak;
+        setFields.streak = effectiveStreak;
       }
       await syncUserFollowCounts(user);
-      await user.save();
+      User.updateOne({ _id: user._id }, { $set: setFields }).catch(() => {});
     } else {
       user = findFallbackByEmail(cleanEmail);
       if (!user || !(await verifyFallbackPassword(user, password))) {

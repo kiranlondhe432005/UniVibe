@@ -2,109 +2,18 @@ import { useState, useEffect } from 'react';
 import Sidebar from '../components/Sidebar';
 import Topbar from '../components/Topbar';
 import { useAuth, API } from '../context/AuthContext';
+import { useSocket } from '../context/SocketContext';
 import axios from 'axios';
-
-const defaultEvents = [
-  {
-    _id: 'e1',
-    title: 'HackMIT 2025: 36-Hour National Collegiate Hackathon',
-    description: 'Flagship 36-hour hackathon at MIT Stata Center with $50K in prizes across AI, Web3, and Robotics.',
-    category: 'hackathon',
-    date: new Date('2025-11-15'),
-    time: 'Nov 15-17, 2025',
-    location: 'MIT Stata Center • Cambridge, MA',
-    format: 'Hybrid • In-Person & Discord',
-    organizer: 'MIT Tech Council & CS Department',
-    prizes: '$50,000 + GPU Grants',
-    maxAttendees: 1500,
-    rsvps: ['u1', 'u2', 'u3', 'u4'],
-    tags: ['Hackathon', 'Free Entry', 'Cash Prize', 'Free Food'],
-    flagship: true,
-  },
-  {
-    _id: 'e2',
-    title: 'System Design & Scaling to 10M Users by Ex-Google Staff Architect',
-    description: 'Deep dive into load balancing, Redis caching topologies, sharding strategies, and zero-downtime migrations.',
-    category: 'workshop',
-    date: new Date('2025-10-28'),
-    time: 'Tomorrow, 6:00 PM - 8:00 PM PST',
-    location: 'Gates CS Bldg Auditorium B / Zoom Live',
-    format: 'Virtual Live',
-    organizer: 'Stanford ACM & CS Society',
-    prizes: 'Free Access',
-    maxAttendees: 675,
-    rsvps: ['u1', 'u2'],
-    tags: ['Tech Talk', 'Free Entry', 'Inter-College'],
-  },
-  {
-    _id: 'e3',
-    title: 'NullByte CTF: Collegiate Cyberdefense Championship 2025',
-    description: '24-hour non-stop algorithmic capture-the-flag battle covering reverse engineering, binary exploitation, and crypto.',
-    category: 'hackathon',
-    date: new Date('2025-11-22'),
-    time: 'Nov 22, 2025 • 24 Hours Non-Stop',
-    location: 'Virtual Arena (CTFd Platform)',
-    format: 'Virtual / Online',
-    organizer: 'Carnegie Mellon CyLab',
-    prizes: '$10,000 Pool',
-    maxAttendees: 500,
-    rsvps: ['u1', 'u3', 'u5'],
-    tags: ['Cash Prize', 'Inter-College'],
-  },
-  {
-    _id: 'e4',
-    title: 'AI & Machine Learning Production Bootcamp',
-    description: 'Hands-on training covering PyTorch distributed training, vLLM inference serving, and quantization techniques.',
-    category: 'workshop',
-    date: new Date('2025-11-05'),
-    time: 'Nov 5, 2:00 PM PST',
-    location: 'Stanford AI Lab, Room 104',
-    format: 'In-Person',
-    organizer: 'Stanford AI Guild',
-    prizes: 'Certificates + Swag',
-    maxAttendees: 80,
-    rsvps: ['u2', 'u4'],
-    tags: ['Free Entry', 'Free Food'],
-  },
-  {
-    _id: 'e5',
-    title: 'Annual Inter-Campus Cultural Gala & Food Mixer',
-    description: 'Multicultural festival celebration with live music, dance showcases, interactive stalls, and international cuisine.',
-    category: 'cultural',
-    date: new Date('2025-11-10'),
-    time: 'Nov 10, 5:00 PM EST',
-    location: 'Central Campus Quad',
-    format: 'In-Person',
-    organizer: 'Campus Cultural Coalition',
-    prizes: 'Open To All',
-    maxAttendees: 2000,
-    rsvps: ['u1', 'u2', 'u3', 'u4', 'u5'],
-    tags: ['Free Entry', 'Free Food'],
-  },
-  {
-    _id: 'e6',
-    title: 'Stanford-MIT Great Debate Championship',
-    description: 'Annual forensic debate tournament with topics on AI ethics, quantum supremacy governance, and tech antitrust.',
-    category: 'debate',
-    date: new Date('2025-11-20'),
-    time: 'Nov 20, 6:00 PM EST',
-    location: 'Memorial Auditorium',
-    format: 'Hybrid',
-    organizer: 'Collegiate Debate Association',
-    prizes: '$5,000 Trophy',
-    maxAttendees: 400,
-    rsvps: ['u1', 'u4'],
-    tags: ['Cash Prize', 'Inter-College'],
-  },
-];
 
 export default function Events() {
   const { user } = useAuth();
-  const [events, setEvents] = useState(defaultEvents);
+  const { socket } = useSocket() || {};
+  const [events, setEvents] = useState([]);
+  const [loadingEvents, setLoadingEvents] = useState(true);
   const [search, setSearch] = useState('');
   const [domainFilter, setDomainFilter] = useState('All');
   const [activePills, setActivePills] = useState([]);
-  const [rsvpdEvents, setRsvpdEvents] = useState(['e1', 'e2']);
+  const [rsvpdEvents, setRsvpdEvents] = useState([]);
   const [showRsvpsModal, setShowRsvpsModal] = useState(false);
   const [showHostModal, setShowHostModal] = useState(false);
   const [showScheduleModal, setShowScheduleModal] = useState(false);
@@ -123,13 +32,65 @@ export default function Events() {
   });
 
   useEffect(() => {
+    let cancelled = false;
     axios
       .get(`${API}/events`)
       .then((r) => {
-        if (r.data?.length) setEvents(r.data);
+        if (!cancelled && Array.isArray(r.data)) {
+          setEvents(r.data);
+          if (user?._id) {
+            const uid = String(user._id);
+            setRsvpdEvents(
+              r.data
+                .filter((ev) => Array.isArray(ev.rsvps) && ev.rsvps.map(String).includes(uid))
+                .map((ev) => ev._id)
+            );
+          }
+        }
       })
-      .catch(() => {});
-  }, []);
+      .catch(() => {
+        if (!cancelled) setEvents([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingEvents(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?._id]);
+
+  // Real-time Socket.IO sync for newly hosted events & live RSVPs
+  useEffect(() => {
+    if (!socket) return;
+    const onEventCreated = (ev) => {
+      if (!ev?._id) return;
+      setEvents((prev) => {
+        if (prev.some((e) => String(e._id) === String(ev._id))) return prev;
+        return [ev, ...prev];
+      });
+    };
+    const onEventRsvp = ({ eventId, rsvps } = {}) => {
+      if (!eventId || !Array.isArray(rsvps)) return;
+      setEvents((prev) =>
+        prev.map((ev) => (String(ev._id) === String(eventId) ? { ...ev, rsvps } : ev))
+      );
+      if (user?._id) {
+        const uid = String(user._id);
+        setRsvpdEvents((prev) => {
+          const has = rsvps.includes(uid);
+          if (has && !prev.includes(eventId)) return [...prev, eventId];
+          if (!has) return prev.filter((id) => String(id) !== String(eventId));
+          return prev;
+        });
+      }
+    };
+    socket.on('event:created', onEventCreated);
+    socket.on('event:rsvp', onEventRsvp);
+    return () => {
+      socket.off('event:created', onEventCreated);
+      socket.off('event:rsvp', onEventRsvp);
+    };
+  }, [socket, user?._id]);
 
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -169,7 +130,9 @@ export default function Events() {
         rsvps: [user?._id || 'u1'],
         tags: ['New', 'Campus Event'],
       };
-      setEvents([added, ...events]);
+      setEvents((prev) =>
+        prev.some((ev) => String(ev._id) === String(added._id)) ? prev : [added, ...prev]
+      );
       setShowHostModal(false);
       showToast('🎉 Your event has been published to the campus calendar!');
       setNewEvent({ title: '', category: 'hackathon', date: '', time: '', location: '', description: '', prizes: '', maxAttendees: 200 });
@@ -210,7 +173,7 @@ export default function Events() {
                     Campus & Collegiate Events
                   </h1>
                   <span className="badge badge-green">
-                    84 Active Events Across Campuses
+                    {events.length} Live {events.length === 1 ? 'Event' : 'Events'}
                   </span>
                 </div>
                 <p style={{ fontSize: '0.875rem', color: '#6B7280' }}>
@@ -331,7 +294,7 @@ export default function Events() {
                     </div>
                     <div style={{ padding: '0.75rem', borderRadius: '0.5rem', backgroundColor: 'rgba(255,255,255,0.08)', backdropFilter: 'blur(4px)' }}>
                       <span style={{ fontSize: '0.6875rem', textTransform: 'uppercase', color: '#9CA3AF', display: 'block' }}>Capacity</span>
-                      <strong style={{ fontSize: '0.875rem' }}>1,420 / 1,500 Registered</strong>
+                      <strong style={{ fontSize: '0.875rem' }}>{flagship.rsvps?.length || 0} / {flagship.maxAttendees || 200} Registered</strong>
                     </div>
                   </div>
 
@@ -365,7 +328,19 @@ export default function Events() {
 
             {/* Events Grid */}
             <div className="uv-grid-cards">
-              {filteredEvents.map((ev) => {
+              {loadingEvents ? (
+                <div className="card" style={{ gridColumn: '1 / -1', padding: '3rem', backgroundColor: '#FFFFFF', textAlign: 'center' }}>
+                  <div className="spinner" style={{ margin: '0 auto 0.75rem' }} />
+                  <div style={{ fontSize: '0.875rem', fontWeight: 600, color: '#6B7280' }}>Loading live campus events...</div>
+                </div>
+              ) : filteredEvents.length === 0 ? (
+                <div className="card" style={{ gridColumn: '1 / -1', padding: '3rem', backgroundColor: '#FFFFFF', textAlign: 'center' }}>
+                  <span className="material-symbols-outlined" style={{ fontSize: 44, color: '#9CA3AF', marginBottom: '0.5rem' }}>event</span>
+                  <h3 style={{ fontSize: '1.125rem', fontWeight: 700, color: '#111827' }}>No live events posted yet</h3>
+                  <p style={{ fontSize: '0.8125rem', color: '#6B7280', marginBottom: '1rem' }}>Host a hackathon, workshop, or campus meetup to broadcast it in real time.</p>
+                  <button onClick={() => setShowHostModal(true)} className="btn btn-primary">Host First Event</button>
+                </div>
+              ) : filteredEvents.map((ev) => {
                 const isRsvped = rsvpdEvents.includes(ev._id);
                 return (
                   <div

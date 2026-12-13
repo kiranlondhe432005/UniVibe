@@ -2,6 +2,7 @@ const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const { findFallbackById } = require('../utils/fallbackUsers');
+const { toSafeAvatarRef } = require('../utils/userMedia');
 
 /**
  * Authentication middleware using JWT (1-month / 30d validity).
@@ -26,7 +27,14 @@ const authentication = async (req, res, next) => {
 
     let user = null;
     if (mongoose.connection.readyState === 1) {
-      user = await User.findById(decoded.id).select('-password');
+      user = await User.findById(decoded.id).select('-password').lean();
+      if (user) {
+        user.profilePicture = toSafeAvatarRef(user._id, user.profilePicture || user.avatar || '');
+        user.avatar = user.profilePicture;
+        if (typeof user.coverImage === 'string' && user.coverImage.startsWith('data:') && user.coverImage.length > 4096) {
+          user.coverImage = `/api/users/${user._id}/cover`;
+        }
+      }
     }
     if (!user) {
       const fbUser = findFallbackById(decoded.id);

@@ -1,30 +1,40 @@
 import { useEffect, useState } from 'react';
 import axios from 'axios';
-import { API } from '../context/AuthContext';
+import { useAuth, API } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
+import { getSessionFollowing, setSessionFollowing } from '../utils/sessionCache';
 
 export default function SharePostModal({ post, postType = 'feed', onClose, onShared }) {
+  const { user } = useAuth();
   const { isUserOnline } = useSocket();
-  const [followingList, setFollowingList] = useState([]);
+  const initialFollowing = getSessionFollowing(user?._id);
+  const [followingList, setFollowingList] = useState(() => initialFollowing || []);
   const [searchResults, setSearchResults] = useState([]);
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !initialFollowing);
   const [sendingTo, setSendingTo] = useState(null);
   const [sentIds, setSentIds] = useState(() => new Set());
   const [error, setError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
+    const cached = getSessionFollowing(user?._id);
+    if (cached) {
+      setFollowingList(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     axios
       .get(`${API}/users/following`)
       .then((res) => {
         if (!cancelled && Array.isArray(res.data)) {
           setFollowingList(res.data);
+          setSessionFollowing(user?._id, res.data);
         }
       })
       .catch(() => {
-        if (!cancelled) setFollowingList([]);
+        if (!cancelled && !cached) setFollowingList([]);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -32,7 +42,7 @@ export default function SharePostModal({ post, postType = 'feed', onClose, onSha
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [user?._id]);
 
   // Optional search fallback across registered users when query doesn't match following list
   useEffect(() => {

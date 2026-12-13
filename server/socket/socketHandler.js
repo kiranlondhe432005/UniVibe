@@ -8,6 +8,7 @@ const Notification = require('../models/Notification');
 const Presence = require('../models/Presence');
 const RealtimeEvent = require('../models/RealtimeEvent');
 const { findFallbackById } = require('../utils/fallbackUsers');
+const { toSafeAvatarRef } = require('../utils/userMedia');
 const {
   createAndEmitMessage,
   editAndEmitMessage,
@@ -279,7 +280,7 @@ function setupSocketServer(io, app) {
     startEventChangeStream();
     startPresenceChangeStream();
 
-    // Heartbeat local online users every 12s
+    // Heartbeat local online users every 15s (only query DB when needed)
     setInterval(async () => {
       if (mongoose.connection.readyState !== 1) return;
       const localIds = Array.from(onlineUsers.keys());
@@ -290,20 +291,20 @@ function setupSocketServer(io, app) {
             { $currentDate: { lastHeartbeat: true } }
           );
         } catch {}
+        await syncRemotePresence();
       }
-      await syncRemotePresence();
     }, HEARTBEAT_INTERVAL_MS);
 
-    // Periodic remote presence check every 3s (in case change stream is unavailable)
+    // Periodic remote presence check every 5s ONLY when change stream is unavailable and local users exist
     setInterval(() => {
-      if (!presenceChangeStream) {
+      if (!presenceChangeStream && onlineUsers.size > 0) {
         syncRemotePresence();
       }
-    }, 3000);
+    }, 5000);
 
-    // Fallback + safety-net polling for RealtimeEvent
+    // Fallback polling for RealtimeEvent ONLY when change stream is inactive and local sockets are connected
     const pollEvents = async () => {
-      if (mongoose.connection.readyState === 1) {
+      if (mongoose.connection.readyState === 1 && !eventStreamActive && onlineUsers.size > 0) {
         try {
           const localIds = Array.from(onlineUsers.keys());
           const docs = await RealtimeEvent.find({
@@ -316,9 +317,9 @@ function setupSocketServer(io, app) {
           docs.reverse().forEach(deliverRemoteEvent);
         } catch {}
       }
-      setTimeout(pollEvents, eventStreamActive ? 1500 : 300);
+      setTimeout(pollEvents, eventStreamActive ? 5000 : 1500);
     };
-    setTimeout(pollEvents, 350);
+    setTimeout(pollEvents, 1500);
   };
 
   if (mongoose.connection.readyState === 1) {
@@ -358,7 +359,11 @@ function setupSocketServer(io, app) {
 
       let user = null;
       if (mongoose.connection.readyState === 1) {
-        user = await User.findById(decoded.id).select('-password');
+        user = await User.findById(decoded.id).select('-password -coverImage').lean();
+        if (user) {
+          user.profilePicture = toSafeAvatarRef(user._id, user.profilePicture || user.avatar || '');
+          user.avatar = user.profilePicture;
+        }
       }
       if (!user) {
         const fb = findFallbackById(decoded.id);
@@ -392,8 +397,7 @@ function setupSocketServer(io, app) {
     userSockets.add(socket.id);
 
     if (becameOnline) {
-      await upsertLocalPresence(userId);
-      await syncRemotePresence();
+      Promise.all([upsertLocalPresence(userId), syncRemotePresence()]).catch(() => {});
     }
 
     // Send full list of currently online users (local + remote instances) to this socket
@@ -554,12 +558,13 @@ function setupSocketServer(io, app) {
           return;
         }
 
+        const callerAvatar = toSafeAvatarRef(socket.user._id, socket.user.profilePicture || socket.user.avatar || '');
         const callerInfo = {
           _id: socket.user._id,
           name: socket.user.name,
           username: socket.user.username || (socket.user.name || 'scholar').toLowerCase().replace(/[^a-z0-9_]/g, '_'),
-          profilePicture: socket.user.profilePicture || socket.user.avatar || '',
-          avatar: socket.user.profilePicture || socket.user.avatar || '',
+          profilePicture: callerAvatar,
+          avatar: callerAvatar,
           role: socket.user.role,
         };
 
